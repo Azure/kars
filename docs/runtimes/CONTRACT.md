@@ -183,7 +183,7 @@ The runtime plugin talks to the inference-router via `http://127.0.0.1:8443`. **
 | `/sandbox/list` | GET | List sub-agents |
 | `/sandbox/{name}/status` | GET | Sub-agent phase |
 | `/sandbox/{name}` | DELETE | Destroy sub-agent |
-| `/egress/fetch` | POST | HTTP egress via router (subject to allowlist + Learn-mode rules) |
+| `/egress/fetch` | POST | HTTP egress via router (subject to allowlist + Learn-mode rules). `http`/`https` only; targets that are, or resolve to, private/internal addresses return `403`; cloud metadata request headers are dropped. See [egress-proxy.md](../egress-proxy.md#layer-3-egressfetch-explicit-json-tool) |
 | `/internal/*` | various | Controller↔router (runtimes MUST NOT call) |
 
 ### Operator-only router endpoints (runtimes cannot call)

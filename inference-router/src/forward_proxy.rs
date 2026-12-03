@@ -158,14 +158,7 @@ async fn run(
 /// Returns true if the IP address is private, loopback, or link-local.
 pub fn is_private_ip(ip: &IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()              // 127.0.0.0/8
-            || v4.is_private()            // 10/8, 172.16/12, 192.168/16
-            || v4.is_link_local()         // 169.254/16
-            || v4.is_unspecified()        // 0.0.0.0
-            || v4.octets()[0] == 100 && v4.octets()[1] >= 64 && v4.octets()[1] <= 127 // CGNAT 100.64/10
-            || *v4 == Ipv4Addr::BROADCAST
-        }
+        IpAddr::V4(v4) => is_ipv4_private(v4),
         IpAddr::V6(v6) => {
             v6.is_loopback()              // ::1
             || v6.is_unspecified()        // ::
@@ -174,20 +167,33 @@ pub fn is_private_ip(ip: &IpAddr) -> bool {
     }
 }
 
+fn is_ipv4_private(v4: &Ipv4Addr) -> bool {
+    v4.is_loopback()              // 127.0.0.0/8
+    || v4.is_private()            // 10/8, 172.16/12, 192.168/16
+    || v4.is_link_local()         // 169.254/16
+    || v4.is_unspecified()        // 0.0.0.0
+    || v4.octets()[0] == 100 && v4.octets()[1] >= 64 && v4.octets()[1] <= 127 // CGNAT 100.64/10
+    || *v4 == Ipv4Addr::BROADCAST
+}
+
 fn is_ipv6_private(v6: &Ipv6Addr) -> bool {
     let segs = v6.segments();
+    let embedded_v4 = || {
+        Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            segs[6] as u8,
+            (segs[7] >> 8) as u8,
+            segs[7] as u8,
+        )
+    };
     // Link-local fe80::/10
     (segs[0] & 0xffc0) == 0xfe80
     // Unique local fc00::/7
     || (segs[0] & 0xfe00) == 0xfc00
     // IPv4-mapped ::ffff:0:0/96 — check the embedded IPv4
-    || (segs[0..5] == [0, 0, 0, 0, 0] && segs[5] == 0xffff && {
-        let v4 = Ipv4Addr::new(
-            (segs[6] >> 8) as u8, segs[6] as u8,
-            (segs[7] >> 8) as u8, segs[7] as u8,
-        );
-        v4.is_loopback() || v4.is_private() || v4.is_link_local()
-    })
+    || (segs[0..6] == [0, 0, 0, 0, 0, 0xffff] && is_ipv4_private(&embedded_v4()))
+    // NAT64 well-known prefix 64:ff9b::/96 — check the embedded IPv4
+    || (segs[0..6] == [0x64, 0xff9b, 0, 0, 0, 0] && is_ipv4_private(&embedded_v4()))
 }
 
 /// Truncate domain for safe logging — prevents log flooding from excessively long domains.
