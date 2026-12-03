@@ -28,6 +28,7 @@ pub mod copilot_auth;
 pub mod deployment_health;
 pub mod egress_allowlist_loader;
 pub mod egress_blocked;
+pub mod egress_dns;
 pub mod errors;
 pub mod failover;
 pub mod forward_proxy;

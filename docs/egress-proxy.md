@@ -129,6 +129,30 @@ The router executes the call, applies the same allowlist/blocklist/learn-mode
 logic, and returns the response body to the agent — no tunnel is ever opened
 from the agent container's network namespace.
 
+Because the router can reach destinations the agent cannot (for example IMDS),
+`/egress/fetch` also enforces these rules:
+
+- Only `http` and `https` URLs are accepted. Missing, unparsable, or other-scheme
+  URLs return `400`.
+- The blocklist and allowlist are evaluated on the host the request is actually
+  sent to: the parsed URL host, lower-cased, without a trailing dot.
+- Private, loopback, link-local, CGNAT, and unspecified IP literals (IPv4,
+  IPv6, and IPv4-mapped or NAT64 IPv6) and the names `localhost`, `*.local`,
+  and `*.internal` are rejected with `403` before any connection is made.
+- Every other hostname is resolved by the router. If **any** resolved address
+  is private, the request is rejected with `403`; otherwise the router connects
+  only to the addresses it validated, so a second DNS answer cannot redirect
+  the connection (DNS rebinding). This applies in Learn and Strict mode and to
+  allowlisted hosts. In-cluster services are not reachable through this path.
+- Cloud metadata request headers (`Metadata`, `Metadata-Flavor`,
+  `X-aws-ec2-metadata-token*`, `X-Google-Metadata-Request`) and hop-by-hop or
+  proxy headers are not forwarded.
+- Redirects are returned to the caller, never followed.
+
+When the router itself is configured with an outbound HTTP proxy
+(`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`), the proxy resolves the destination
+host; the literal and local-name checks above still apply.
+
 ## Decision pipeline (shared by all three paths)
 
 ```mermaid
@@ -159,9 +183,10 @@ flowchart TD
   class MODE,BL,TLD,PRIV,AL wait
 ```
 
-Verified against `inference-router/src/forward_proxy.rs` and
-`inference-router/src/blocklist.rs` (`check_egress`, the high-risk TLD list,
-the parent-domain allowlist match, and the DNS rebinding guard). Denied attempts
+Verified against `inference-router/src/forward_proxy.rs`,
+`inference-router/src/egress_dns.rs`, and `inference-router/src/blocklist.rs`
+(`check_egress`, the high-risk TLD list, the parent-domain allowlist match, and
+the DNS rebinding guard). Denied attempts
 under Strict mode are recorded in the slice-5a `BlockedBuffer`
 (`GET /egress/learned/blocked`) — there is no in-process pending-approval queue.
 
@@ -315,6 +340,23 @@ All endpoints are served by the inference router on `127.0.0.1:8443`.
   "error": "Domain 'evil.com' not on allowlist — denied under Strict egress",
   "url": "https://evil.com/exfil",
   "action": "If legitimate, add it to the baseline: 'kars egress <name> --approve evil.com' (re-signs), or grant temporarily with 'kars egress allow-extra <name> --host evil.com --ttl PT1H --reason ...'."
+}
+```
+
+**Private or internal target (403):** returned for private IP literals, local
+names, and hostnames that resolve to any private address.
+```json
+{
+  "error": "Cannot fetch from private/internal addresses",
+  "url": "http://169.254.169.254/metadata/identity/oauth2/token"
+}
+```
+
+**Invalid request (400):** a missing or unparsable `url`, a scheme other than
+`http`/`https`, or a URL without a host.
+```json
+{
+  "error": "Only http and https URLs are supported"
 }
 ```
 

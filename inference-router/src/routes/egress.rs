@@ -4,8 +4,6 @@
 //! egress route handlers and router builder.
 //!
 //! Extracted from `routes/mod.rs` as part of the Q1 split.
-//! Function bodies are byte-identical to the originals (verified by
-//! `tools/item-manifest` drift-check).
 
 use axum::Json;
 use axum::Router;
@@ -115,9 +113,16 @@ async fn egress_learned_clear(State(state): State<AppState>) -> impl IntoRespons
 ///    in-process pending-approval queue — widening egress is an operator action
 ///    on the signed allowlist bundle (Slice 5c.1).
 /// 4. Learn mode → log + allow (discovery phase only)
-/// 5. Private/internal IP → always deny (SSRF protection)
+/// 5. Private/internal targets → always deny (SSRF protection): IP literals
+///    and local names are rejected up front, and every address a hostname
+///    resolves to is validated by [`crate::egress_dns::ValidatingResolver`]
+///    before connecting (the validated addresses are the ones connected to)
 /// 6. Redirects → returned as-is (never followed)
 /// 7. Response capped at 2 MB
+///
+/// Only `http`/`https` URLs are accepted. Policy checks use the host the
+/// request is actually sent to, and cloud metadata request headers are
+/// never forwarded.
 ///
 /// Body: { "url": "https://...", "method": "GET"|"POST"|..., "headers": {}, "body": "..." }
 /// Returns: { "status": <http_code>, "headers": {...}, "body": "..." }
@@ -134,35 +139,32 @@ async fn egress_fetch(
         return errors::flat(StatusCode::BAD_REQUEST, "Missing 'url' field").into_response();
     }
 
-    // SSRF protection: reject requests to localhost/private IPs
-    if let Ok(parsed) = reqwest::Url::parse(url) {
-        if let Some(host) = parsed.host_str() {
-            let is_private = match host.parse::<std::net::IpAddr>() {
-                Ok(ip) => crate::forward_proxy::is_private_ip(&ip),
-                Err(_) => {
-                    // It's a hostname — check for common local hostnames
-                    let h = host.to_lowercase();
-                    h == "localhost" || h.ends_with(".local") || h.ends_with(".internal")
-                }
-            };
-            if is_private {
-                tracing::warn!(url = %url, "Egress fetch blocked: private/internal target");
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({
-                        "error": "Cannot fetch from private/internal addresses",
-                        "url": url,
-                    })),
-                )
-                    .into_response();
-            }
-        }
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return errors::flat(StatusCode::BAD_REQUEST, "Invalid 'url'").into_response();
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return errors::flat(
+            StatusCode::BAD_REQUEST,
+            "Only http and https URLs are supported",
+        )
+        .into_response();
+    }
+    let Some(host) = parsed.host_str().map(policy_host).filter(|h| !h.is_empty()) else {
+        return errors::flat(StatusCode::BAD_REQUEST, "URL has no host").into_response();
+    };
+
+    // SSRF protection, part 1: IP literals and local names. Hostnames are
+    // additionally validated after resolution by the egress-fetch client.
+    if is_private_literal_or_local_name(&host) {
+        tracing::warn!(url = %url, "Egress fetch blocked: private/internal target");
+        return private_target_denied(url);
     }
 
     let sandbox: &str = &state.sandbox_name;
 
     // Check egress access: blocklist → allowlist (Strict denies the rest).
-    if let Err(reason) = state.blocklist.check_egress(url, sandbox).await {
+    // Policy is evaluated on the host the request will actually be sent to.
+    if let Err(reason) = state.blocklist.check_egress(&host, sandbox).await {
         tracing::warn!(url = %url, reason = %reason, "Egress fetch denied");
         return (StatusCode::FORBIDDEN, Json(serde_json::json!({
             "error": reason,
@@ -172,7 +174,7 @@ async fn egress_fetch(
     }
 
     // Record in learn mode
-    state.blocklist.record_learned(url).await;
+    state.blocklist.record_learned(&host).await;
 
     tracing::info!(url = %url, method = %method, "Egress fetch proxied");
 
@@ -186,20 +188,22 @@ async fn egress_fetch(
         _ => reqwest::Method::GET,
     };
 
-    let mut request = state.client.request(http_method, url);
+    let client = match crate::egress_dns::egress_fetch_client() {
+        Ok(client) => client,
+        Err(e) => {
+            tracing::error!(error = %e, "Egress fetch client unavailable");
+            return errors::flat(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Egress fetch client unavailable",
+            )
+            .into_response();
+        }
+    };
+    let mut request = client.request(http_method, parsed);
 
-    // Allowlisted request headers — block dangerous ones
-    const BLOCKED_REQ_HEADERS: &[&str] = &[
-        "host",
-        "transfer-encoding",
-        "content-length",
-        "proxy-authorization",
-        "proxy-connection",
-    ];
     if let Some(headers) = req_headers {
         for (k, v) in headers {
-            let lower = k.to_lowercase();
-            if BLOCKED_REQ_HEADERS.contains(&lower.as_str()) {
+            if !is_forwardable_request_header(k) {
                 continue;
             }
             if let Some(val) = v.as_str()
@@ -269,6 +273,15 @@ async fn egress_fetch(
                 .into_response()
         }
         Err(e) => {
+            if let Some(blocked) = crate::egress_dns::private_address_error(&e) {
+                tracing::warn!(
+                    url = %url,
+                    host = %blocked.host(),
+                    ip = %blocked.ip(),
+                    "Egress fetch blocked: host resolves to a private/internal address"
+                );
+                return private_target_denied(url);
+            }
             tracing::warn!(url = %url, error = %e, "Egress fetch failed");
             (
                 StatusCode::BAD_GATEWAY,
@@ -282,6 +295,50 @@ async fn egress_fetch(
     }
 }
 
+/// Request headers the agent may not set on an egress fetch: hop-by-hop and
+/// proxy headers, plus the headers cloud instance-metadata services require.
+const BLOCKED_REQ_HEADERS: &[&str] = &[
+    "host",
+    "transfer-encoding",
+    "content-length",
+    "proxy-authorization",
+    "proxy-connection",
+    "metadata",
+    "metadata-flavor",
+    "x-aws-ec2-metadata-token",
+    "x-aws-ec2-metadata-token-ttl-seconds",
+    "x-google-metadata-request",
+];
+
+fn is_forwardable_request_header(name: &str) -> bool {
+    !BLOCKED_REQ_HEADERS.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// The URL host as used for policy decisions: lower-case, without trailing
+/// root-label dots. IPv6 literals keep their brackets.
+fn policy_host(host: &str) -> String {
+    host.trim_end_matches('.').to_ascii_lowercase()
+}
+
+fn is_private_literal_or_local_name(host: &str) -> bool {
+    let unbracketed = host.trim_start_matches('[').trim_end_matches(']');
+    match unbracketed.parse::<std::net::IpAddr>() {
+        Ok(ip) => crate::forward_proxy::is_private_ip(&ip),
+        Err(_) => host == "localhost" || host.ends_with(".local") || host.ends_with(".internal"),
+    }
+}
+
+fn private_target_denied(url: &str) -> axum::response::Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({
+            "error": "Cannot fetch from private/internal addresses",
+            "url": url,
+        })),
+    )
+        .into_response()
+}
+
 /// GET /egress/allowlist — list approved egress domains.
 async fn egress_allowlist(State(state): State<AppState>) -> impl IntoResponse {
     let domains = state.blocklist.get_allowlist().await;
@@ -292,3 +349,27 @@ async fn egress_allowlist(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 // ==========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::is_forwardable_request_header;
+
+    #[test]
+    fn metadata_and_hop_by_hop_headers_are_not_forwarded() {
+        for name in [
+            "Metadata",
+            "metadata",
+            "Metadata-Flavor",
+            "X-aws-ec2-metadata-token",
+            "X-AWS-EC2-Metadata-Token-TTL-Seconds",
+            "X-Google-Metadata-Request",
+            "Host",
+            "Proxy-Authorization",
+        ] {
+            assert!(!is_forwardable_request_header(name), "{name}");
+        }
+        for name in ["Authorization", "Accept", "Content-Type", "X-Api-Key"] {
+            assert!(is_forwardable_request_header(name), "{name}");
+        }
+    }
+}
