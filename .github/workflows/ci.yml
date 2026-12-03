@@ -348,8 +348,10 @@ jobs:
       - run: npm run build
       - run: npm run test:storybook-webpack
       - run: npm run test:headlamp-start
+      - name: npm audit gate unit tests
+        run: node --test ../../ci/npm-audit-gate.test.cjs
       - name: npm audit (Headlamp dependencies)
-        run: npm audit --audit-level=high
+        run: node ../../ci/npm-audit-gate.cjs npm-audit-allowlist.json
 
   python-sidecar:
     name: Python Lint & Test (AGT Sidecar)
