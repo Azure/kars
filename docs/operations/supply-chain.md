@@ -44,8 +44,15 @@ asset over HTTP, and a smoke test of the actual `npm run start` command that
 verifies its initial plugin copy and subsequent watch-triggered rebuild/copy.
 `headlamp-plugin start` uses Vite build-watch mode; it does not start an HTTP
 dev server.
-CI also runs online `npm audit --audit-level=high` for this tree; lower-severity
-advisories remain visible in its audit output and are not represented as fixed.
+CI audits this tree online with `ci/npm-audit-gate.cjs`, which fails on any
+high or critical advisory unless `tools/headlamp-plugin/npm-audit-allowlist.json`
+lists that exact package and GHSA ID with a tracking issue and an unexpired
+date. The gate also fails when npm audit errors or an allowlist entry expires,
+and warns about entries no longer reported. The only entry covers `tar` 7.x
+advisories fixed only in `tar` 8, which the Headlamp toolchain does not yet
+support; Kars never runs the `headlamp-plugin install`/`update` commands that
+extract archives with it (tracked in #647, expires 2027-03-03). Lower-severity
+advisories remain visible in its output and are not represented as fixed.
 These packages are not shipped with the plugin. `deepmerge` remains tracked
 until its upstream project publishes a patched release.
 
@@ -57,7 +64,7 @@ when a required benchmark measurement is missing from either revision.
 TypeScript jobs install the committed lockfiles with `npm ci`. LangGraph and
 the compatibility/conformance test packages have dedicated typecheck, test,
 and audit rows; the Headlamp plugin has build, Webpack-backed Storybook
-dev-server smoke-test, and high-severity audit steps.
+dev-server smoke-test, and allowlist-gated high-severity audit steps.
 
 ## `deny.toml`
 
