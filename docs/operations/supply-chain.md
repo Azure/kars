@@ -78,6 +78,15 @@ dev-server smoke-test, and high-severity audit steps.
   - `RUSTSEC-2024-0449` (unsafe-libyaml unmaintained) — pulled by
     `serde_yaml` via kube, AGT `agentmesh`, and Kars crates. Expires
     2027-02-04; tracked in Azure/kars#595.
+  - `RUSTSEC-2026-0600` (kube-client `openssl-tls` trusts OpenSSL's
+    default CA store) — Kars enables only kube's `rustls-tls`
+    connector, and `[bans]` rejects `openssl` and `hyper-openssl`. The
+    fixed kube 4.2.1 requires Rust 1.89. Expires 2027-03-03; tracked in
+    Azure/kars#644.
+  - `RUSTSEC-2026-0620` (curve25519-dalek AVX-512 backend) — 5.x is on
+    the fixed 5.1.0; 4.1.3 via `ed25519-dalek` 2 has no fix, and its
+    AVX-512 code compiles only on nightly rustc. Shipped binaries build
+    on stable. Expires 2027-03-03; tracked in Azure/kars#645.
 
   `RUSTSEC-2026-0387` (crypto-bigint timing variability) is no longer
   ignored: JWT verification uses AWS-LC plus `rsa` 0.10 for compatible
@@ -89,7 +98,9 @@ dev-server smoke-test, and high-severity audit steps.
 - `[licenses]` — allow-list of SPDX identifiers. Adding a new
   third-party dependency that introduces a license outside the
   allow-list will fail CI.
-- `[bans]` — banned crates and version-skew detection.
+- `[bans]` — banned crates and version-skew detection. `openssl` and
+  `hyper-openssl` are banned so kube's affected `openssl-tls` connector
+  cannot be enabled.
 - `[sources]` — forbids non-crates.io git sources by default.
 
 ## Image signing
