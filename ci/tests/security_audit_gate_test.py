@@ -239,7 +239,8 @@ class SecurityAuditGateTests(GitFixture):
                    "docs/security-audits/2026-11-12-openclaw-npm-registry.md",
                    "docs/security-audits/2026-11-12-headlamp-evidence-permissions.md",
                    "docs/security-audits/2026-11-12-private-tls-authority-key-identifier.md",
-                   "docs/security-audits/2026-11-12-kind-image-descriptor-identity.md")
+                   "docs/security-audits/2026-11-12-kind-image-descriptor-identity.md",
+                   "docs/security-audits/2026-12-07-ws-backport.md")
         self.approved_beta()
         for other in records:
             if other != self.audit:
@@ -254,7 +255,7 @@ class SecurityAuditGateTests(GitFixture):
 
     def test_other_beta_pr_cannot_use_this_approval(self):
         self.approved_beta()
-        for other in ("593", "606", "607", "608", "617", "621", "622", "623"):
+        for other in ("593", "606", "607", "608", "617", "621", "622", "623", "638", "649"):
             if other != self.pr_number:
                 with self.subTest(pr=other):
                     result = self.beta_gate(GITHUB_ACTIONS="true", GITHUB_REPOSITORY="Azure/kars",
@@ -373,6 +374,13 @@ class OpenClawNpmRegistryAuditGateTests(SecurityAuditGateTests):
                 self.write(path, '{"lockfileVersion": 3}\n')
                 self.commit()
                 self.assertEqual(self.beta_gate().returncode, 0)
+
+
+class WsBackportAuditGateTests(OpenClawNpmRegistryAuditGateTests):
+    audit = "docs/security-audits/2026-12-07-ws-backport.md"
+    pr_number = "649"
+    source_head = "f12f715895f76c77d00e434e4ae08e984356aa4d"
+    source_base = "754110953bf9cccbb7545a71782c38a59087ea2f"
 
 
 class HeadlampEvidencePermissionsAuditGateTests(SecurityAuditGateTests):

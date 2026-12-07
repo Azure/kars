@@ -96,8 +96,8 @@ major lines have no published fix for the corresponding advisory:
 
 | Consumer | Override | Compatibility contract |
 | --- | --- | --- |
-| React docgen and quick-temp's rimraf 5 | glob 10 → 14.0.2 (`GHSA-3g3m-2fjr-6pw4`) | Retains `globSync`, promise-based `glob`, absolute string results and cancellation; neither consumer uses the removed CLI shell option. |
-| TypeScript ESLint | minimatch 10 → 11.0.1 (`GHSA-g3hv-75wg-m249`) | Retains the named `minimatch` function with `dot`; legacy callable minimatch 3 stays separate. Glob 14 owns its compatible minimatch 11 implementation rather than overriding glob 10's internals. |
+| React docgen and quick-temp's rimraf 5 | glob 10 → 14.0.6 (`GHSA-3g3m-2fjr-6pw4`, `GHSA-qxr8-q827-836c`, `GHSA-c6wh-w8c3-cv3g`) | Retains `globSync`, promise-based `glob`, absolute string results and cancellation; neither consumer uses the removed CLI shell option. |
+| TypeScript ESLint | minimatch 10 → 11.0.9 (`GHSA-g3hv-75wg-m249`, `GHSA-cf2h-pxjq-68xw`, `GHSA-c859-jr93-m5j4`) | Retains the named `minimatch` function with `dot`; legacy callable minimatch 3 stays separate. Glob 14 owns its compatible minimatch 11 implementation rather than overriding glob 10's internals. |
 | Storybook webpack builder | webpack-dev-middleware 6 → 7.4.6 (`GHSA-g84c-rxfj-3j2c`) | Retains the webpack 5 middleware and callback lifecycle. Version 7 requires Node ≥18.12 and memfs 4; Node 22 satisfies this. The published 7.4.6 release includes the containment fix. |
 
 Scope the glob overrides to React docgen and `quick-temp → rimraf` explicitly.
@@ -141,6 +141,15 @@ make the audit appear clean. Both remain in full dependency audit coverage.
 All-severity clearance requires a maintained upstream release that fixes or
 replaces these dependencies; upgrading the checked toolchain versions alone
 does not achieve it.
+
+The lockfile keeps `tar` on 7.5.24, the newest 7.x release. The tar advisories
+published from 2026-12-01 (for example `GHSA-25mm-r35j-6hgm` and
+`GHSA-9239-v992-p74f`) are fixed only in tar 8. Tar 8 is a new API: it has no
+Node.js stream `extract`, which `@headlamp-k8s/pluginctl` 0.1.1 pipes through
+for the build tool's `install` and `update` commands. Headlamp 0.14.0 still
+requires tar 7. The Headlamp audit therefore remains blocking until upstream
+supports tar 8 or the maintainers accept a reviewed tar 8 override. Tar is
+development tooling only; this plugin's build does not extract archives.
 
 The Core Helm installation packages this plugin into the AL3 Headlamp image.
 Build `sandbox-images/headlamp/Dockerfile` from the repository root; update that

@@ -208,6 +208,15 @@ on a review-only refusal, with immediate full protection restoration. Required
 CI, scans, signed-release checks and fresh Kind customer acceptance are not
 waived. Preparing this record does not publish, merge, release or alter protections.
 
+For Azure/kars#649, the sole maintainer explicitly waived the second signature for
+the [kars-bridge dependency and base-image advisory refresh](2026-12-07-ws-backport.md)
+at source `f12f715895f76c77d00e434e4ae08e984356aa4d` against base
+`754110953bf9cccbb7545a71782c38a59087ea2f`. This covers only the reviewed npm and Rust
+lockfile refreshes, their recorded time-bound Rust advisory exceptions, the generated CRD
+metadata change and the Azure Linux 3 distroless base digest. It does not waive technical
+checks, alter GitHub branch protection, or authorize the separate Azure/kars#638
+concierge change.
+
 For each exception, the gate requires its exact committed record, signer and source/base marker,
 the exact review base, and the approved source as an ancestor. Every tracked
 file must match that source except the four explicitly reviewed approval-plumbing

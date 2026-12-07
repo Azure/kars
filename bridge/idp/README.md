@@ -113,7 +113,7 @@ The release's official-image CA fix is not automatically inherited by this
 separate AL3 recipe. Upstream's [backport](https://github.com/dexidp/dex/pull/5095)
 updates both Go to 1.27.3 (rejecting the compromised intermediates) and its
 Alpine CA package (removing affected roots). This recipe retains AL3 and pins
-Go 1.27.3. The updated AL3 payload has OpenSSL 3.3.7-7.azl3 and 226 TLS
+Go 1.27.3. The updated AL3 payload has OpenSSL 3.3.7-9.azl3 and 222 TLS
 certificates; all four published affected root fingerprints, including the
 cross-signing roots, are absent. The maintained final-image gate verifies those
 fingerprints again against the unchanged AL3 bundle. This is trust-payload
@@ -208,7 +208,7 @@ scan; a new advisory can block acceptance.
 | Compiler/builder index | `golang:1.27.3-bookworm@sha256:d9b6a1beb9474adc2a1ce842573639b44b2a0dd49b6669f51d3821baf9ec37c9` (CVE-2026-111943) |
 | Builder linux/amd64 manifest | `sha256:e482b31b5d30c31f9e495f4b8cbdf41429b2d74955dfbcd9c0a904483d738390` |
 | Builder linux/arm64/v8 manifest | `sha256:ae675cdbf1bb782b6de4a56b157c8f91a5c89a594d8fa6475bb71efc4be3cfcb` |
-| Runtime | `mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:6b85a86416a29cdcfd404e9fbd9c5ef49cc0612882cecc702535dcac39c9446c` |
+| Runtime | `mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:84b96d08965f8a5ecd638076e9dc2e3e11ba306b980a6ab8882dd8110b08170a` |
 | Runtime amd64 manifest | `sha256:28cdc9c25371b329318d63242084302021b33708c63f59ce72bbc21e50c831fd` |
 | Runtime arm64 manifest | `sha256:96c7bfde3e1e5c502033f44446f6e1eea7f5ae60200b39025c4a8107cc124170` |
 

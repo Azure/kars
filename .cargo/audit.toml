@@ -84,4 +84,60 @@ ignore = [
     # TODO: drop this ignore when `getset` switches off `proc-macro-error2`
     # or when oci-client upgrades past `getset 0.1.6`.
     "RUSTSEC-2026-0173",
+    # RUSTSEC-2026-0543 — `chrono 0.4.45` is unmaintained
+    # https://rustsec.org/advisories/RUSTSEC-2026-0543
+    #
+    # Severity: informational ("unmaintained"), NOT a vulnerability.
+    # No patched version exists; RustSec suggests `jiff` or `time`.
+    # Source: cedar-policy-core 4.13.0 (via AGT agentmesh 5.0.0), sigstore
+    # 0.14.0, openidconnect 4.1.0, oauth2 5.0.0, oci-client 0.16.1 / 0.17.0,
+    # tough 0.22.0, plus direct use in kars-controller, kars-inference-router,
+    # kars-conformance-runner and bridge/bff. Migrating only our direct use
+    # would not remove it while those crates depend on it.
+    # Expires 2027-02-20 — remove or re-justify; tracked in Azure/kars#634.
+    "RUSTSEC-2026-0543",
+    # RUSTSEC-2026-0592 — `url 2.5.8` stack overflow in `Url::origin()` on nested `blob:` URLs
+    # https://rustsec.org/advisories/RUSTSEC-2026-0592
+    #
+    # Root graph only; bridge/bff is on the fixed url 2.5.9.
+    # Source: Microsoft AGT rev 17595e649abd pins `url = "=2.5.8"` in
+    # agent_control_specification (via agentmesh 5.0.0); upstream AGT main
+    # keeps that exact pin for canonical-host SSRF parity.
+    # No crate in the root graph calls `Url::origin()`: Kars crates do not,
+    # and the sources of every direct url dependent (AGT ACS, agent-control-spec,
+    # jsonschema, oauth2, openidconnect, reqwest 0.12/0.13, sigstore, tough,
+    # tower-http, webbrowser) contain no call site.
+    # Expires 2027-02-05 — remove or re-justify; tracked in Azure/kars#639.
+    "RUSTSEC-2026-0592",
+    # RUSTSEC-2026-0620 — curve25519-dalek AVX-512 backend scalar multiplication bug
+    # https://rustsec.org/advisories/RUSTSEC-2026-0620
+    #
+    # Only the AVX-512 backend is affected. curve25519-dalek 5.x is on the fixed
+    # 5.1.0. 4.1.3 remains via ed25519-dalek 2.2.0 (kars-a2a-core,
+    # kars-controller, kars-inference-router, bridge/bff) with no 4.x fix.
+    # In 4.1.3 the AVX-512 code compiles only under `cfg(nightly)`, set by its
+    # build.rs for nightly rustc; all shipped binaries build on stable.
+    # Expires 2027-03-03 — remove or re-justify; tracked in Azure/kars#645.
+    "RUSTSEC-2026-0620",
+    # RUSTSEC-2026-0649 — serde_json: deserializing `RawValue` from a `Map` skips validation
+    # https://rustsec.org/advisories/RUSTSEC-2026-0649
+    # RUSTSEC-2026-0650 — serde_json: parsing `Value` from untrusted input can overflow stack
+    # https://rustsec.org/advisories/RUSTSEC-2026-0650
+    #
+    # Root graph only; bridge/bff is on the fixed serde_json 1.0.157.
+    # Source: Microsoft AGT rev 17595e649abd pins `serde_json = "=1.0.151"`
+    # (agent-governance-rust workspace → agentmesh 5.0.0, and policy-engine
+    # core); upstream AGT main keeps the exact pin, so Cargo cannot select
+    # 1.0.157 without forking AGT.
+    # Both need serde_json's `raw_value` feature, enabled here by axum 0.8.9
+    # and agent-hooks-sdk 0.1.0-alpha.5. -0649 needs `RawValue` deserialized
+    # from a `serde_json::Map`; the graph's `RawValue` users deserialize from
+    # JSON text only, which the advisory states is unaffected. -0650 is
+    # reachable: a crafted, deeply nested JSON body parsed as `Value` can abort
+    # the parsing process (denial of service only; no data disclosure).
+    # Accepted temporarily under the maintainer-approved exception recorded in
+    # docs/security-audits/2026-12-07-ws-backport.md.
+    # Expires 2027-02-05 — remove or re-justify; tracked in Azure/kars#650.
+    "RUSTSEC-2026-0649",
+    "RUSTSEC-2026-0650",
 ]
