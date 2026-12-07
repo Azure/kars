@@ -372,6 +372,46 @@ export async function completePrivateQualification(
     activation: structuredClone(activation) }, state, sealed: false });
 }
 
+async function unreconciledCoreConsumers(execute: Execute, rootNamespace: string): Promise<string[]> {
+  const namespace = await read(execute, "namespace", rootNamespace);
+  if (at(namespace, "metadata", "annotations", `${PRIVATE_PREFIX}state`) !== "Qualified") return [];
+  const proof = rootProof(namespace);
+  if (!proof) return [];
+  const pending: string[] = [];
+  for (const scope of proof.activation.namespaces) {
+    for (const consumer of scope.consumers) {
+      if (consumer.kind !== "Deployment" || consumer.object.uid === proof.activation.root.deployment.uid) continue;
+      const current = await read(execute, "deployment", consumer.object.name, scope.namespace.name);
+      // A replaced consumer cannot converge; the chart guard reports it without waiting.
+      if (reviewed(current).uid !== consumer.object.uid || templateDigest(current) === consumer.templateDigest) continue;
+      if (!await reviewedControllerRollout(execute, scope, consumer, current, false, true)) {
+        pending.push(`${scope.namespace.name}/${consumer.object.name}`);
+      }
+    }
+  }
+  return pending;
+}
+
+/**
+ * The Core chart continuity guard accepts a changed qualified Deployment only through the controller's
+ * rollout receipt, which the controller writes after applying the rollout. Wait for that receipt before a
+ * guarded Core upgrade instead of racing it; the chart guard itself is unchanged and remains authoritative.
+ */
+export async function awaitPrivateCoreContinuity(execute: Execute, rootNamespace: string, options: {
+  timeoutMs?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void>;
+} = {}): Promise<void> {
+  const deadline = Date.now() + (options.timeoutMs ?? 900_000);
+  const sleep = options.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  for (;;) {
+    const pending = await unreconciledCoreConsumers(execute, rootNamespace);
+    if (!pending.length) return;
+    if (Date.now() >= deadline) {
+      throw new Error(`Controller has not recorded a reviewed rollout receipt for ${pending.join(", ")}; Core was not upgraded`);
+    }
+    await sleep(options.intervalMs ?? 2000);
+  }
+}
+
 export async function verifyRetiredSealedRoot(
   execute: Execute, activation: PrivateActivation, companionUids: readonly string[] = [], rolloutHistory = false, retiring = false,
 ): Promise<void> {

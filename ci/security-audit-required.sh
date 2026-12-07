@@ -52,6 +52,10 @@ fi
 beta_approval_exception() {
   local audit="$1" approval_text approved_head approved_base approved_pr
   case "$audit" in
+    docs/security-audits/2026-12-07-core-ca-publication-receipt-wait.md)
+      approved_head=790d6e8f9b0bd8d6d76659432725ba6ec01469ce
+      approved_base=033f9e24a4e6d126a3e44f5b79abeeb104abea87
+      approved_pr=652 ;;
     docs/security-audits/2026-12-07-browser-concierge-activation.md)
       approved_head=fefd35e677c94a5999a7c5156da9c8a5bf68b1d4
       approved_base=33de214a12b78cedd2d8dcf2ac286aaf7778565d

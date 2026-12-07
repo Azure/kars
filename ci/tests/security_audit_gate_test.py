@@ -244,7 +244,8 @@ class SecurityAuditGateTests(GitFixture):
                    "docs/security-audits/2026-11-26-browser-concierge-dependencies.md",
                    "docs/security-audits/2026-11-26-browser-concierge-qualified.md",
                    "docs/security-audits/2026-12-07-browser-concierge-activation.md",
-                   "docs/security-audits/2026-12-07-ws-backport.md")
+                   "docs/security-audits/2026-12-07-ws-backport.md",
+                   "docs/security-audits/2026-12-07-core-ca-publication-receipt-wait.md")
         self.approved_beta()
         for other in records:
             if other != self.audit:
@@ -259,7 +260,7 @@ class SecurityAuditGateTests(GitFixture):
 
     def test_other_beta_pr_cannot_use_this_approval(self):
         self.approved_beta()
-        for other in ("593", "606", "607", "608", "617", "621", "622", "623", "638", "649"):
+        for other in ("593", "606", "607", "608", "617", "621", "622", "623", "638", "649", "652"):
             if other != self.pr_number:
                 with self.subTest(pr=other):
                     result = self.beta_gate(GITHUB_ACTIONS="true", GITHUB_REPOSITORY="Azure/kars",
@@ -418,6 +419,13 @@ class BrowserConciergeActivationAuditGateTests(BrowserConciergeQualifiedAuditGat
                 self.git("rm", path)
                 self.commit()
                 self.assertEqual(self.beta_gate().returncode, 0)
+
+
+class CoreCaPublicationReceiptWaitAuditGateTests(SecurityAuditGateTests):
+    audit = "docs/security-audits/2026-12-07-core-ca-publication-receipt-wait.md"
+    pr_number = "652"
+    source_head = "790d6e8f9b0bd8d6d76659432725ba6ec01469ce"
+    source_base = "033f9e24a4e6d126a3e44f5b79abeeb104abea87"
 
 
 class ReleaseRepairAuditGateTests(SecurityAuditGateTests):
