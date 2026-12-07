@@ -224,8 +224,9 @@ fn configured_endpoint(envs: &[EnvVar]) -> Option<&str> {
         })
 }
 
-fn configured_provider(envs: &[EnvVar]) -> Option<(String, String, String)> {
+pub(super) fn configured_provider(envs: &[EnvVar]) -> Option<(String, String, String)> {
     let mut provider_override = None;
+    let mut chart_default_provider = None;
     let mut endpoints = Vec::new();
     let mut token_hint = None;
     for e in envs {
@@ -233,6 +234,11 @@ fn configured_provider(envs: &[EnvVar]) -> Option<(String, String, String)> {
         match e.name.as_str() {
             "KARS_PROVIDER" | "KARS_INFERENCE_PROVIDER" if !val.is_empty() => {
                 provider_override = Some(val.clone());
+            }
+            // Core's controller.inferenceDefaults.provider; a GitHub-only install
+            // has no endpoint to infer from.
+            "KARS_TASK_DEFAULT_PROVIDER" if !val.trim().is_empty() => {
+                chart_default_provider = Some(val.trim().to_string());
             }
             "FOUNDRY_ENDPOINT" | "FOUNDRY_PROJECT_ENDPOINT" | "AZURE_OPENAI_ENDPOINT"
                 if !val.trim().is_empty() =>
@@ -248,7 +254,7 @@ fn configured_provider(envs: &[EnvVar]) -> Option<(String, String, String)> {
         }
     }
     classify_provider(
-        provider_override.as_deref(),
+        provider_override.or(chart_default_provider).as_deref(),
         &endpoints,
         token_hint.as_deref(),
     )

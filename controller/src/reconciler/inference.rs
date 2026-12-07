@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const PROVIDERS_SECRET: &str = "kars-inference-providers";
+pub(super) const PROVIDERS_SECRET: &str = "kars-inference-providers";
 
 pub(super) fn requires_azure_endpoint(
     policy: &crate::inference_policy::InferencePolicySpec,

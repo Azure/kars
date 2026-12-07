@@ -227,6 +227,7 @@ describe("fresh packaged Dex inputs", () => {
     if (includeBridge) {
       const bridge = parse(readFileSync(plan.bridgeValues, "utf8"));
       expect(bridge.web.extraEnv.find((entry: any) => entry.name === "BRIDGE_OIDC_ROLE_MAP").value).toBe('{"local@example.test":"admin"}');
+      expect(bridge.bff).toEqual({ routeQualification: { mode: "validation" } });
     } else {
       expect(plan.bridgeValues).toBe("");
       expect(plan.web.origin).toBe(`http://localhost:${ports.headlamp}`);
@@ -321,7 +322,8 @@ describe("fresh packaged Dex inputs", () => {
     expect(readBetaState(directory)?.trust?.installed).toBe(true);
     const hostCommands = vi.fn<BetaExecute>(async () => ({ stdout: plan.ca! }));
     await changeManagedHostTrust(state, true, hostCommands, "darwin");
-    expect(hostCommands.mock.calls[1][1]).toEqual(expect.arrayContaining(["add-trusted-cert", "-p", "ssl", "-s", state.trust!.hostname]));
+    expect(hostCommands.mock.calls[1][1]).toEqual(expect.arrayContaining(["add-trusted-cert", "-p", "ssl"]));
+    expect(hostCommands.mock.calls[1][1]).not.toContain("-s");
     const hostScript = hostCommands.mock.calls[0][1][2];
     let hosts = "127.0.0.1 localhost\n", staged = "";
     const filesystem = { mkdirSync() {}, rmdirSync() {}, chownSync() {},

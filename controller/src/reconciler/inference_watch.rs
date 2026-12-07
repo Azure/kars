@@ -3,10 +3,32 @@
 
 use std::sync::Arc;
 
-use k8s_openapi::api::core::v1::ConfigMap;
+use k8s_openapi::api::core::v1::{ConfigMap, Secret};
 use kube::{ResourceExt, runtime::reflector::ObjectRef};
 
 use crate::crd::KarsSandbox;
+
+/// Requeue sandboxes whose routers mirror a changed or removed provider Secret.
+pub(super) fn provider_sandboxes(
+    secret: &Secret,
+    sandboxes: &[Arc<KarsSandbox>],
+) -> Vec<ObjectRef<KarsSandbox>> {
+    if secret.metadata.name.as_deref() != Some(super::inference::PROVIDERS_SECRET)
+        || secret
+            .labels()
+            .contains_key(super::governance_mounts::MIRROR_OWNER_LABEL)
+    {
+        return Vec::new();
+    }
+    let Some(namespace) = &secret.metadata.namespace else {
+        return Vec::new();
+    };
+    sandboxes
+        .iter()
+        .filter(|sandbox| sandbox.metadata.namespace.as_ref() == Some(namespace))
+        .map(|sandbox| ObjectRef::from_obj(sandbox.as_ref()))
+        .collect()
+}
 
 pub(super) fn referencing_sandboxes(
     profile: &ConfigMap,
@@ -102,6 +124,41 @@ mod tests {
         cm.metadata.namespace = Some("kars-system".into());
         cm.metadata.name = None;
         assert!(referencing_sandboxes(&cm, &sandboxes).is_empty());
+    }
+
+    #[test]
+    fn provider_source_change_requeues_its_namespace_but_mirrors_do_not() {
+        let sandboxes = vec![
+            sandbox("bridge-orchestrator", "kars-system", "shared"),
+            sandbox("no-policy", "kars-system", ""),
+            sandbox("elsewhere", "different", "shared"),
+        ];
+        let mut secret = Secret {
+            metadata: kube::api::ObjectMeta {
+                name: Some("kars-inference-providers".into()),
+                namespace: Some("kars-system".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            provider_sandboxes(&secret, &sandboxes),
+            sandboxes[..2]
+                .iter()
+                .map(|s| ObjectRef::from_obj(s.as_ref()))
+                .collect::<Vec<_>>()
+        );
+        secret.metadata.labels = Some(std::collections::BTreeMap::from([(
+            super::super::governance_mounts::MIRROR_OWNER_LABEL.into(),
+            "kars-system.kars-inference-providers".into(),
+        )]));
+        assert!(provider_sandboxes(&secret, &sandboxes).is_empty());
+        secret.metadata.labels = None;
+        secret.metadata.name = Some("other".into());
+        assert!(provider_sandboxes(&secret, &sandboxes).is_empty());
+        secret.metadata.name = Some("kars-inference-providers".into());
+        secret.metadata.namespace = None;
+        assert!(provider_sandboxes(&secret, &sandboxes).is_empty());
     }
 
     #[test]

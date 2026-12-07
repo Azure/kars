@@ -3608,6 +3608,7 @@ pub async fn run(client: Client) -> Result<()> {
     let sandbox_store = controller.store();
     let witness_settings_store = controller.store();
     let witness_observer_store = controller.store();
+    let provider_store = controller.store();
     controller
         .watches(
             Api::<ConfigMap>::namespaced(ctx.client.clone(), witness_baseline::WORKSPACE),
@@ -3647,6 +3648,12 @@ pub async fn run(client: Client) -> Result<()> {
         .owns(
             Api::<Secret>::all(ctx.client.clone()),
             crate::watch_config::bounded(),
+        )
+        .watches(
+            Api::<Secret>::all(ctx.client.clone()),
+            crate::watch_config::bounded()
+                .fields(&format!("metadata.name={}", inference::PROVIDERS_SECRET)),
+            move |secret| inference_watch::provider_sandboxes(&secret, &provider_store.state()),
         )
         .watches(
             Api::<Namespace>::all(ctx.client.clone()),

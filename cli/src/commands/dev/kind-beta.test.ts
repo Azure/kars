@@ -469,6 +469,65 @@ describe("Kind creation and cold ordering", () => {
     expect(f.calls).toContain(`docker manifest inspect example.test/schema@${digest}`);
     expect(f.calls).not.toContain(`docker manifest inspect example.test/schema@sha256:${"b".repeat(64)}`);
   });
+  describe("anonymous runtime pull coverage", () => {
+    const sandbox = `ghcr.io/azure/openclaw-sandbox@sha256:${"e".repeat(64)}`, hermes = `ghcr.io/azure/kars-runtime-hermes@sha256:${"f".repeat(64)}`;
+    const anthropic = `ghcr.io/azure/kars-runtime-anthropic@sha256:${"1".repeat(64)}`;
+    const covered = (architecture: string, platforms: Record<string, string[] | Error>) => {
+      const f = installation(architecture), file = path.join(f.plan.coreChart, "values.yaml");
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")),
+        sandbox: { image: { repository: "ghcr.io/azure/openclaw-sandbox", tag: `latest@sha256:${"e".repeat(64)}` } },
+        runtimes: { hermes: { image: hermes }, anthropic: { image: anthropic }, langgraphTs: { image: "" } } }));
+      const original = f.execute.getMockImplementation()!;
+      f.execute.mockImplementation(async (tool, args, options) => {
+        const answer = args[0] === "manifest" ? platforms[args[2]] : undefined;
+        if (answer instanceof Error) throw answer;
+        return answer ? { stdout: JSON.stringify({ manifests: answer.map(platform => ({
+          digest: `sha256:${"c".repeat(64)}`, platform: { os: "linux", architecture: platform } })) }) } : original(tool, args, options);
+      });
+      return f;
+    };
+    it("declares only the anonymously covered registry and omits a runtime lacking the node platform", async () => {
+      const f = covered("arm64", { [sandbox]: ["amd64", "arm64"], [hermes]: ["amd64", "arm64"], [anthropic]: ["amd64"] });
+      f.plan.inference = { controller: { inferenceDefaults: { provider: "github-copilot", model: "selected-model" } } };
+      const details: string[] = [];
+      await installKindBeta(f.plan, tools, { ...f.hooks, progress: (_stage, detail) => { if (detail) details.push(detail); } }, f.execute, f.directory);
+      const override = parse(readFileSync(path.join(f.directory, "core-kind.yaml"), "utf8"));
+      expect(override.controller).toEqual({ inferenceDefaults: { provider: "github-copilot", model: "selected-model" },
+        extraEnv: [{ name: "IMAGE_PULL_REGISTRIES", value: "ghcr.io" }] });
+      expect(override.runtimes).toEqual({ anthropic: { image: "" } });
+      expect(details).toContainEqual(expect.stringContaining("Leaving anthropic unconfigured"));
+      const probes = f.execute.mock.calls.filter(([, args]) => args[0] === "manifest" && args[2] !== `example.test/schema@sha256:${"b".repeat(64)}`);
+      expect(probes.map(([, args]) => args[2])).toEqual([sandbox, anthropic, hermes]);
+      for (const [, , options] of probes) {
+        expect(options?.env?.DOCKER_CONFIG).toBe(path.join(f.directory, "anonymous-registry"));
+        expect(readFileSync(options!.env!.REGISTRY_AUTH_FILE!, "utf8")).toBe("{\"auths\":{}}\n");
+      }
+      expect(f.calls.indexOf(`docker manifest inspect ${hermes}`)).toBeLessThan(f.calls.findIndex(call => call.includes("install cilium")));
+    });
+    it("treats an unreadable optional runtime as unavailable but keeps supported runtimes", async () => {
+      const f = covered("amd64", { [sandbox]: ["amd64"], [hermes]: ["amd64"], [anthropic]: new Error("unauthorized") });
+      await f.install();
+      const override = parse(readFileSync(path.join(f.directory, "core-kind.yaml"), "utf8"));
+      expect(override.runtimes).toEqual({ anthropic: { image: "" } });
+      expect(override.controller.extraEnv).toEqual([{ name: "IMAGE_PULL_REGISTRIES", value: "ghcr.io" }]);
+    });
+    it.each(["sandbox", "hermes"])("stops before CNI or Core when the required %s image lacks the node platform", async required => {
+      const f = covered("arm64", { [sandbox]: required === "sandbox" ? ["amd64"] : ["arm64"], [hermes]: required === "hermes" ? new Error("denied") : ["arm64"], [anthropic]: ["arm64"] });
+      await expect(f.install()).rejects.toThrow(new RegExp(`${required === "sandbox" ? "OpenClaw" : "Hermes"} image .* not anonymously pullable for linux/arm64`));
+      expect(f.calls.some(call => call.includes("install cilium"))).toBe(false);
+      expect(f.hooks.installLocalCoreChart).not.toHaveBeenCalled();
+      expect(existsSync(path.join(f.directory, "core-kind.yaml"))).toBe(false);
+    });
+    it("leaves a reviewed controller pull declaration and its runtimes unchanged", async () => {
+      const f = covered("arm64", { [sandbox]: ["amd64"], [hermes]: ["amd64"], [anthropic]: ["amd64"] });
+      f.plan.core.controller = { extraEnv: [{ name: "IMAGE_PULL_REGISTRIES", value: "registry.example.test" }] };
+      await f.install();
+      const override = parse(readFileSync(path.join(f.directory, "core-kind.yaml"), "utf8"));
+      expect(override.controller).toBeUndefined();
+      expect(override.runtimes).toBeUndefined();
+      expect(f.calls.filter(call => call.includes("ghcr.io/azure"))).toEqual([]);
+    });
+  });
   it.each(["metadata", "labels", "reviewed-selector"])("stops before CNI, host trust or Core when %s does not support the node", async fault => {
     const f = installation("arm64"), beforeCore = vi.fn();
     if (fault === "metadata") {
