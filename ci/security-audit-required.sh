@@ -93,7 +93,7 @@ beta_approval_exception() {
       approved_base=af5ff64796898060f8f9d4a9dc853013f1d51981
       approved_pr=623 ;;
     docs/security-audits/2026-12-07-ws-backport.md)
-      approved_head=35fd17dbd022eed57acdb8d7df4c4872f5cad138
+      approved_head=f12f715895f76c77d00e434e4ae08e984356aa4d
       approved_base=754110953bf9cccbb7545a71782c38a59087ea2f
       approved_pr=649 ;;
     *) return 1 ;;
