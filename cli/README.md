@@ -141,6 +141,14 @@ catalogue only under its record-only accounting and unbounded token-only funding
 The enrollment hook checks the sealed and live Kind profile and accounting policy;
 finite funding and production installs still require contracts. Provider activation
 follows enrollment, without fabricated prices or contracts.
+For named providers, SRE deployment creation precedes Bridge installation and
+private provider-authority activation. The installer publishes the reviewed
+credentials only after that authority is ready, then requires SRE rollout and
+canonical registration readiness before opening local access. It must not wait
+for inference readiness before publishing the credentials that readiness requires.
+Initial Helm adoption retains the sealed first-install configuration; controller
+UID/resource-version fences apply to subsequent policy and budget-CA publications,
+not to the initial adoption itself.
 Final preflight rechecks prerequisites and target freshness; stopped Kind nodes
 count as existing clusters. Podman inventory uses JSON rather than Kind's label
 template, which is incompatible with Podman 6.

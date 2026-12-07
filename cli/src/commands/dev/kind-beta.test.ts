@@ -18,7 +18,11 @@ vi.mock("./kind-beta-installer-writer.js", () => ({
   withKindBetaInstallerWriter: vi.fn(async (_operator, _writer, _directory, _tools, _execute, work) => work(vi.fn())),
 }));
 import { setupInstalledKindBetaProviders } from "./kind-beta-providers.js";
-vi.mock("./kind-beta-providers.js", () => ({ setupInstalledKindBetaProviders: vi.fn(async () => {}) }));
+vi.mock("./kind-beta-providers.js", () => ({
+  setupInstalledKindBetaProviders: vi.fn(async (_cluster, _kubeconfig, _directory, _chart, _tools, _execute, _installCore, _writer, publishInput) => {
+    await publishInput?.();
+  }),
+}));
 import { publishKindBetaProviderInput } from "./kind-beta-provider-input.js";
 vi.mock("./kind-beta-provider-input.js", () => ({ publishKindBetaProviderInput: vi.fn(async () => {}) }));
 
@@ -362,27 +366,38 @@ describe("additive Bridge lifecycle isolation", () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
   it.each([
-    { bridge: true, failure: "none" }, { bridge: true, failure: "enrollment" },
-    { bridge: false, failure: "none" }, { bridge: false, failure: "enrollment" },
-    { bridge: false, failure: "creation" }, { bridge: false, failure: "authentication" },
-  ])("defers named credentials until successful enrollment (Bridge: $bridge, failure: $failure)", async ({ bridge, failure }) => {
+    { bridge: true, provider: "openai", failure: "none" }, { bridge: true, provider: "openai", failure: "enrollment" },
+    { bridge: false, provider: "openai", failure: "none" }, { bridge: false, provider: "openai", failure: "enrollment" },
+    { bridge: false, provider: "openai", failure: "creation" }, { bridge: false, provider: "openai", failure: "authentication" },
+    { bridge: true, provider: "github-copilot", failure: "none" }, { bridge: false, provider: "github-copilot", failure: "none" },
+  ] as const)("defers $provider credentials until successful enrollment (Bridge: $bridge, failure: $failure)", async ({ bridge, provider, failure }) => {
     const f = installation(); f.plan.includeBridge = bridge;
     if (!bridge) f.plan.resources = f.plan.resources.filter(resource => resource.metadata.name !== "bridge-client");
     f.plan.core.inferenceRouter.azure.openai.credentials = {};
     f.plan.resources = f.plan.resources.filter(resource => resource.metadata.name !== "provider");
+    const endpoint = provider === "github-copilot" ? "https://api.githubcopilot.com" : "https://api.openai.com/v1";
     f.plan.inference = await prepareKindBetaInference(f.plan.core, f.plan.resources, {
       load: () => null, interactive: false, prompt: async () => { throw new Error("Unexpected prompt"); },
-    }, false, { kind: "openai", endpoint: "https://api.openai.com/v1", model: "test-model", apiKey: "private-named-fixture" });
+    }, false, { kind: provider, endpoint, model: "test-model", apiKey: "private-named-fixture" });
     vi.mocked(publishKindBetaProviderInput).mockClear();
     vi.mocked(setupInstalledKindBetaProviders).mockClear();
     vi.mocked(createKindBetaInstallerWriter).mockClear(); vi.mocked(withKindBetaInstallerWriter).mockClear();
+    const original = f.execute.getMockImplementation()!;
+    f.execute.mockImplementation(async (...args) => {
+      const command = args[1];
+      if ((command.includes("rollout") && command.includes("deployment/reviewed-sre"))
+        || command.includes("karssreregistration/canonical")) {
+        if (!vi.mocked(publishKindBetaProviderInput).mock.calls.length) throw new Error("SRE cannot become ready before provider publication");
+      }
+      return original(...args);
+    });
     if (failure === "enrollment") vi.mocked(setupInstalledKindBetaProviders).mockRejectedValueOnce(new Error("enrollment failed"));
     if (failure === "creation") vi.mocked(createKindBetaInstallerWriter).mockRejectedValueOnce(new Error("creation failed"));
     if (failure === "authentication") vi.mocked(withKindBetaInstallerWriter).mockRejectedValueOnce(new Error("authentication failed"));
     if (failure !== "none") await expect(f.install()).rejects.toThrow(`${failure} failed`);
     else await f.install();
     const core = parse(readFileSync(path.join(f.directory, "core-kind.yaml"), "utf8"));
-    expect(core.kindBeta).toEqual({ cni: "cilium", providerEndpoint: "https://api.openai.com/v1" });
+    expect(core.kindBeta).toEqual({ cni: "cilium", providerEndpoint: endpoint });
     expect(JSON.stringify(core)).not.toContain("private-named-fixture");
     expect(f.execute.mock.calls.some(([, , options]) => options?.input?.includes("private-named-fixture"))).toBe(false);
     expect(publishKindBetaProviderInput).toHaveBeenCalledTimes(failure === "none" ? 1 : 0);
@@ -397,7 +412,8 @@ describe("additive Bridge lifecycle isolation", () => {
     }
     if (failure === "none") {
       expect(vi.mocked(publishKindBetaProviderInput).mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(setupInstalledKindBetaProviders).mock.invocationCallOrder.at(-1)!);
-      expect(vi.mocked(publishKindBetaProviderInput).mock.calls[0][0].stringData.KARS_PROVIDER_OPENAI_API_KEY).toBe("private-named-fixture");
+      const key = provider === "github-copilot" ? "KARS_PROVIDER_GITHUB_COPILOT_TOKEN" : "KARS_PROVIDER_OPENAI_API_KEY";
+      expect(vi.mocked(publishKindBetaProviderInput).mock.calls[0][0].stringData[key]).toBe("private-named-fixture");
       if (!bridge) {
         expect(vi.mocked(withKindBetaInstallerWriter).mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(setupInstalledKindBetaProviders).mock.invocationCallOrder[0]);
         expect(vi.mocked(publishKindBetaProviderInput).mock.calls[0][2]).toEqual(expect.any(Function));
@@ -551,7 +567,7 @@ describe("Kind creation and cold ordering", () => {
     expect(f.calls.indexOf("core install")).toBeGreaterThan(f.calls.findIndex(call => call.includes("install cilium")));
     expect(f.calls.findIndex(call => call.includes("install kars-bridge"))).toBeGreaterThan(f.calls.indexOf("core install"));
     expect(setupInstalledKindBetaProviders).toHaveBeenCalledWith("chosen", result.kubeconfig,
-      path.join(f.directory, "provider-setup"), f.plan.coreChart, tools, f.execute, f.hooks.installLocalCoreChart, undefined);
+      path.join(f.directory, "provider-setup"), f.plan.coreChart, tools, f.execute, f.hooks.installLocalCoreChart, undefined, undefined);
     expect(f.hooks.ensureCluster).toHaveBeenCalledWith(tools.kind, "chosen", tools.env, tools.runtime,
       { config: path.join(f.directory, "kind.yaml"), kubeconfig: result.kubeconfig, image: f.plan.nodeImage });
     expect(f.hooks.installLocalCoreChart).toHaveBeenCalledWith(tools.helm, tools.kubectl, "chosen", "kars", f.plan.coreChart,

@@ -381,10 +381,15 @@ export async function installKindBeta(plan: KindBetaPlan, tools: BetaTools, hook
   const sreNamespace = text(registration.spec?.runtimeNamespace?.name, "Core SRE runtime namespace");
   hooks.progress?.("core", "Waiting for the controller to create the SRE runtime deployment. Timeout: 15 minutes.");
   await kube(["-n", sreNamespace, "wait", "--for=create", `deployment/${sreName}`, "--timeout=15m"]);
-  hooks.progress?.("core", "Waiting for the SRE runtime deployment to become ready. Timeout: 15 minutes.");
-  await kube(["-n", sreNamespace, "rollout", "status", `deployment/${sreName}`, "--timeout=15m"]);
-  hooks.progress?.("core", "Waiting for canonical SRE registration to report Ready. Timeout: 15 minutes.");
-  await kube(["wait", "--for=condition=Ready", "karssreregistration/canonical", "--timeout=15m"]);
+  // Named-provider readiness requires the credentials published after private authority activation.
+  if (!providerInput) {
+    hooks.progress?.("core", "Waiting for the SRE runtime deployment to become ready. Timeout: 15 minutes.");
+    await kube(["-n", sreNamespace, "rollout", "status", `deployment/${sreName}`, "--timeout=15m"]);
+    hooks.progress?.("core", "Waiting for canonical SRE registration to report Ready. Timeout: 15 minutes.");
+    await kube(["wait", "--for=condition=Ready", "karssreregistration/canonical", "--timeout=15m"]);
+  } else {
+    hooks.progress?.("core", "SRE is enrolled. Runtime readiness will be verified after governed provider activation and credential publication.");
+  }
   if (plan.includeBridge) {
     hooks.progress?.("bridge");
     await helm(["install", "kars-bridge", plan.bridgeChart, "--namespace", "kars-system", "-f", path.join(plan.bridgeChart, "values-kind-beta.yaml"),
@@ -399,16 +404,17 @@ export async function installKindBeta(plan: KindBetaPlan, tools: BetaTools, hook
   }
   if (plan.includeBridge || providerInput) {
     const { setupInstalledKindBetaProviders } = await import("./kind-beta-providers.js");
+    const publishInput = providerInput ? async () => {
+      const { publishKindBetaProviderInput } = await import("./kind-beta-provider-input.js");
+      if (installerWriter) {
+        const { withKindBetaInstallerWriter } = await import("./kind-beta-installer-writer.js");
+        await withKindBetaInstallerWriter(operator, installerWriter, directory, tools, execute,
+          write => publishKindBetaProviderInput(providerInput, operator, write));
+      } else await publishKindBetaProviderInput(providerInput, operator);
+      hooks.progress?.("providers", "Provider credentials published. Waiting for the SRE runtime deployment and canonical registration to become ready. Timeout: 15 minutes each.");
+    } : undefined;
     await setupInstalledKindBetaProviders(plan.cluster, kubeconfig, path.join(directory, "provider-setup"),
-      plan.coreChart, tools, execute, hooks.installLocalCoreChart, installerWriter);
-  }
-  if (providerInput) {
-    const { publishKindBetaProviderInput } = await import("./kind-beta-provider-input.js");
-    if (installerWriter) {
-      const { withKindBetaInstallerWriter } = await import("./kind-beta-installer-writer.js");
-      await withKindBetaInstallerWriter(operator, installerWriter, directory, tools, execute,
-        write => publishKindBetaProviderInput(providerInput, operator, write));
-    } else await publishKindBetaProviderInput(providerInput, operator);
+      plan.coreChart, tools, execute, hooks.installLocalCoreChart, installerWriter, publishInput);
   }
   return { kubeconfig, context };
 }
