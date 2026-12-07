@@ -64,6 +64,37 @@ ignore = [
     # `.cargo/audit.toml`. Re-evaluate when `getset` switches off
     # proc-macro-error2 or oci-client upgrades past getset 0.1.6.
     "RUSTSEC-2026-0173",
+    # RUSTSEC-2026-0543 — `chrono` is unmaintained (not a vulnerability;
+    # no patched version exists). Pulled via cedar-policy-core (AGT
+    # agentmesh), sigstore, openidconnect, oauth2, oci-client and tough
+    # plus our own crates; migrating only our direct use would not drop
+    # it. Expires 2027-02-20 — tracked in Azure/kars#634. Mirrors
+    # `.cargo/audit.toml`.
+    "RUSTSEC-2026-0543",
+    # RUSTSEC-2026-0592 — `url 2.5.8` stack overflow in `Url::origin()`
+    # on nested `blob:` URLs. AGT rev 17595e649abd pins `url = "=2.5.8"`
+    # (agent_control_specification via agentmesh); no crate in the root
+    # graph calls `Url::origin()`. bridge/bff uses the fixed 2.5.9.
+    # Expires 2027-02-05 — tracked in Azure/kars#639. Mirrors
+    # `.cargo/audit.toml`.
+    "RUSTSEC-2026-0592",
+    # RUSTSEC-2026-0620 — curve25519-dalek AVX-512 backend arithmetic
+    # bug. 5.x is upgraded to 5.1.0. 4.1.3 (ed25519-dalek 2 via our
+    # crates) has no fix; its AVX-512 code compiles only on nightly
+    # rustc, and all shipped binaries build on stable.
+    # Expires 2027-03-03 — tracked in Azure/kars#645. Mirrors
+    # `.cargo/audit.toml`.
+    "RUSTSEC-2026-0620",
+    # RUSTSEC-2026-0649 / RUSTSEC-2026-0650 — serde_json 1.0.151 `RawValue`
+    # validation skip and `Value` parse stack overflow. AGT rev
+    # 17595e649abd pins `serde_json = "=1.0.151"` (agentmesh 5.0.0).
+    # -0649 is not reached (RawValue is deserialized from text only);
+    # -0650 is a reachable denial of service accepted temporarily under the
+    # maintainer-approved exception. bridge/bff uses the fixed 1.0.157.
+    # Expires 2027-02-05 — tracked in Azure/kars#650. Mirrors
+    # `.cargo/audit.toml`.
+    "RUSTSEC-2026-0649",
+    "RUSTSEC-2026-0650",
 ]
 
 # ─── Licenses ───────────────────────────────────────────────────────────

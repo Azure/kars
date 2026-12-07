@@ -18,7 +18,7 @@ CA_BUNDLE = "etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
 
 BASE = (
     "mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:"
-    "6b85a86416a29cdcfd404e9fbd9c5ef49cc0612882cecc702535dcac39c9446c"
+    "84b96d08965f8a5ecd638076e9dc2e3e11ba306b980a6ab8882dd8110b08170a"
 )
 RPM_MANIFEST = "var/lib/rpmmanifest/container-manifest-2"
 ACTIVE_LOCK_FILES = {"go.mod", "go.sum", "api/v2/go.mod", "api/v2/go.sum"}

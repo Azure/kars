@@ -57,7 +57,7 @@ if (process.argv.includes("--server-fixture")) {
     const manifest = await readJson("package.json");
     const lock = await readJson("package-lock.json");
     for (const [name, version] of Object.entries({
-      "@hono/node-server": "2.1.3", "fast-uri": "3.1.9", hono: "4.13.11",
+      "@hono/node-server": "2.1.6", "fast-uri": "3.1.9", hono: "4.13.16",
       "ip-address": "10.7.4", "proxy-addr": "2.0.8", qs: "6.16.1",
     })) {
       assert.equal(manifest.overrides[name], version);
