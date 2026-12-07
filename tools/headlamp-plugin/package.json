@@ -22,14 +22,14 @@
   },
   "overrides": {
     "@joshwooding/vite-plugin-react-docgen-typescript": {
-      "glob": "14.0.2"
+      "glob": "14.0.6"
     },
     "quick-temp": {
       "rimraf": {
-        "glob": "14.0.2"
+        "glob": "14.0.6"
       }
     },
-    "minimatch@^10.0.0 || ^11.0.0": "11.0.1",
+    "minimatch@^10.0.0 || ^11.0.0": "11.0.9",
     "@storybook/builder-webpack5": {
       "fork-ts-checker-webpack-plugin": "$fork-ts-checker-webpack-plugin",
       "webpack-dev-middleware": "7.4.6"
