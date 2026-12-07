@@ -33,10 +33,14 @@ Required integration configuration:
 
 Use repository-level `make dev` to run the BFF and web application together.
 
-The runtime pins Next.js 16.4.1 for the image-optimization and cache-function
-remote-code-execution fixes (GHSA-2464-fhr4-w9xw and GHSA-673q-mjm6-r5xr),
-along with the related Server Actions and image-optimization fixes. Keep
-`eslint-config-next` aligned. The existing sharp override requires 0.35.5 or
+The runtime pins Next.js 16.4.5, the security-only patch release that also
+fixes the `use cache`, response-forwarding, Edge cookie and SVG
+image-optimization advisories (GHSA-mfr8-8qww-v76h, GHSA-vc7v-qv4w-wrv8,
+GHSA-vvgp-ww4w-46vf, GHSA-rhh4-g77r-r9qj, GHSA-pc58-hwjq-p385,
+GHSA-7qx7-33qx-rqx2 and GHSA-f3mh-rxg3-f5g2), on top of the earlier
+image-optimization and cache-function remote-code-execution fixes
+(GHSA-2464-fhr4-w9xw and GHSA-673q-mjm6-r5xr). Keep `eslint-config-next`
+aligned. The existing sharp override requires 0.35.5 or
 later for GHSA-wq5f-xc86-pv6w. Package the current build's traced standalone
 dependencies; an older image's `node_modules` can reintroduce vulnerabilities
 even when the source lockfile is patched. Dependency installation uses the
@@ -48,8 +52,10 @@ Mermaid remains at 11.16.1; its KaTeX dependency is explicitly overridden to
 range, so `tests/math-renderer-security.test.mjs` exercises the renderer actually
 resolved by Mermaid, both MathML output modes, parse errors, and rejection of
 inherited trust for links and external resources. Mermaid's strict security
-mode and sanitization remain enabled. Remove the override when a validated
-Mermaid release itself requires a patched KaTeX version. These renderer tests
+mode and sanitization remain enabled. Remove the KaTeX override when a validated
+Mermaid release itself requires a patched KaTeX version. DOMPurify is
+overridden to 3.5.0, the only line with the `SAFE_FOR_TEMPLATES` reparse fixes
+(GHSA-hrxw-jjj6-2g2j and GHSA-qm7q-q8h9-jg8q). These renderer tests
 do not replace browser validation of the packaged Bridge image.
 
 ## Session recovery
