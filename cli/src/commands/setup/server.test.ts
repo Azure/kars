@@ -1,7 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import { request } from "node:http";
+import { Agent, request } from "node:http";
+import { connect } from "node:net";
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startSetupServer, type SetupService } from "./server.js";
@@ -215,5 +216,24 @@ describe("private loopback setup server", () => {
     backend.state.busy = false;
     expect((await post("/api/shutdown", {}, auth)).status).toBe(200);
     await server.closed; expect(backend.install).not.toHaveBeenCalled();
+  });
+  it("finishes closing while an open tab holds a spare connection and keeps polling", async () => {
+    const { login, server } = await fixture();
+    const { cookie } = await login();
+    const spare = connect(Number(new URL(server.origin).port), "127.0.0.1");
+    spare.on("error", () => {});
+    await new Promise(resolve => spare.once("connect", resolve));
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    const poll = () => new Promise<void>(resolve => {
+      const pending = request(server.origin + "/api/state", { agent, headers: { cookie } }, response => { response.resume(); response.on("end", resolve); });
+      pending.on("error", () => resolve()); pending.end();
+    });
+    let polling = true;
+    await poll();
+    const tab = (async () => { while (polling) { await poll(); await new Promise(resolve => setTimeout(resolve, 20)); } })();
+    server.close();
+    const outcome = await Promise.race([server.closed.then(() => "closed"), new Promise(resolve => setTimeout(resolve, 2_000, "still open"))]);
+    polling = false; await tab; agent.destroy(); spare.destroy();
+    expect(outcome).toBe("closed");
   });
 });

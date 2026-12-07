@@ -3,6 +3,7 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
+import type { Socket } from "node:net";
 import { SetupBackend } from "./backend.js";
 import { SetupError } from "./types.js";
 import { renderSetupPage } from "./page.js";
@@ -34,9 +35,14 @@ export async function startSetupServer(backend: SetupService = new SetupBackend(
   const styles = [...page.matchAll(/<style>([\s\S]*?)<\/style>/gi)].map(match => hash(match[1])).join(" ");
   let bootstrap = token(), session = "", csrf = "", origin = "", lastActivity = Date.now(), stopped = false;
   const created = Date.now(), cookieName = `kars_setup_${token().slice(0, 12)}`;
+  // Requests in flight per accepted socket; browsers may hold spare connections that never send one.
+  const sockets = new Map<Socket, number>();
   let settle: () => void;
   const closed = new Promise<void>(resolve => { settle = resolve; });
   const server = createServer(async (request, response) => {
+    const socket = request.socket;
+    sockets.set(socket, (sockets.get(socket) ?? 0) + 1);
+    response.once("close", () => { const pending = sockets.get(socket); if (pending) sockets.set(socket, pending - 1); });
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Referrer-Policy", "no-referrer");
     response.setHeader("X-Content-Type-Options", "nosniff");
@@ -120,11 +126,16 @@ export async function startSetupServer(backend: SetupService = new SetupBackend(
     }
   });
   server.requestTimeout = 15_000; server.headersTimeout = 10_000; server.maxHeadersCount = 32;
-  server.on("connection", socket => { socket.setTimeout(5 * 60_000, () => socket.destroy()); });
+  server.on("connection", socket => {
+    socket.setTimeout(5 * 60_000, () => socket.destroy());
+    sockets.set(socket, 0); socket.once("close", () => sockets.delete(socket));
+  });
   const stop = () => {
     if (stopped) return;
     stopped = true; bootstrap = ""; session = ""; csrf = ""; clearInterval(expiry); backend.dispose?.();
     server.close(() => settle()); server.closeIdleConnections();
+    // close() stops the header-timeout sweep, so unused spare connections would otherwise stay open.
+    for (const [socket, pending] of sockets) if (pending === 0) socket.destroy();
   };
   const expiry = setInterval(() => { if (!backend.state.busy && Date.now() - lastActivity > idleMs) stop(); }, Math.min(idleMs, 30_000));
   expiry.unref();
