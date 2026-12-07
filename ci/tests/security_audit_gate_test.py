@@ -379,7 +379,7 @@ class OpenClawNpmRegistryAuditGateTests(SecurityAuditGateTests):
 class WsBackportAuditGateTests(OpenClawNpmRegistryAuditGateTests):
     audit = "docs/security-audits/2026-12-07-ws-backport.md"
     pr_number = "649"
-    source_head = "0535ba7bb13281d13c7a1edb0d685f0300d56b71"
+    source_head = "35fd17dbd022eed57acdb8d7df4c4872f5cad138"
     source_base = "754110953bf9cccbb7545a71782c38a59087ea2f"
 
 
