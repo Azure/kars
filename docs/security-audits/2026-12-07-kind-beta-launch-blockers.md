@@ -4,7 +4,7 @@ Licensed under the MIT License. -->
 # Security Audit - Kind beta launch blockers (Azure/kars#653)
 
 Date: 2026-12-07
-Source: `00121bbc591edd59c602051dd3e5221efbee11a6`
+Source: `44fc52a21a1cca595d19b537cbd955b6097f5379`
 Base: `8ba44e3771380e6a8366bb415cf99e83c61ac5b6`
 PR: <https://github.com/Azure/kars/pull/653>
 Gated paths: `cli/src/commands/dev/kind-beta.ts`, `cli/src/commands/dev/kind-beta-local.ts`,
@@ -100,6 +100,6 @@ review is claimed. Missing or altered source, base, ancestry, PR context or this
 authorization fails the existing gate. Further implementation changes invalidate this
 approval.
 
-Beta-approval-exception: Azure/kars#653; source=00121bbc591edd59c602051dd3e5221efbee11a6; base=8ba44e3771380e6a8366bb415cf99e83c61ac5b6
+Beta-approval-exception: Azure/kars#653; source=44fc52a21a1cca595d19b537cbd955b6097f5379; base=8ba44e3771380e6a8366bb415cf99e83c61ac5b6
 
 Signed-off-by: Pal Lakatos-Toth <lakatos.toth.pal@gmail.com>

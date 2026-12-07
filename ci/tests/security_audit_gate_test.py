@@ -432,7 +432,7 @@ class CoreCaPublicationReceiptWaitAuditGateTests(SecurityAuditGateTests):
 class KindBetaLaunchBlockersAuditGateTests(SecurityAuditGateTests):
     audit = "docs/security-audits/2026-12-07-kind-beta-launch-blockers.md"
     pr_number = "653"
-    source_head = "00121bbc591edd59c602051dd3e5221efbee11a6"
+    source_head = "44fc52a21a1cca595d19b537cbd955b6097f5379"
     source_base = "8ba44e3771380e6a8366bb415cf99e83c61ac5b6"
 
 
