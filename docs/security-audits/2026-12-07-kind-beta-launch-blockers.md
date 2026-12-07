@@ -36,8 +36,10 @@ Changes:
   `-s` policy that Chrome rejected for the Dex certificate. The CA and its keychain are
   unchanged.
 - `bridge/bff/src/kars/cluster/providers.rs`: `configured_provider` falls back to the BFF's
-  own `KARS_TASK_DEFAULT_PROVIDER` when the provider Secret has no default. It is used only
-  for display and selection labels; no credential is read.
+  own `KARS_TASK_DEFAULT_PROVIDER` when the provider Secret has no default. It feeds the
+  provider label and palette and the existing default-provider switch guard
+  (`inherited_provider_registered`), which now correctly treats a GitHub-only install as
+  `github-copilot`. Task launch already read that variable directly. No new credential is read.
 - `controller/src/reconciler/{inference.rs,inference_watch.rs,mod.rs}` (not a gated path):
   the controller watches the source `kars-inference-providers` Secret by name and requeues
   only its namespace. Mirrors are skipped. No RBAC change is needed; Secrets were already

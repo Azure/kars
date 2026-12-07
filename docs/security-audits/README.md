@@ -45,7 +45,8 @@ one so I authorise you to bypass that") covers the
 `00121bbc591edd59c602051dd3e5221efbee11a6` against base
 `8ba44e3771380e6a8366bb415cf99e83c61ac5b6` (after Azure/kars#652). It covers only
 the guided installer's anonymous runtime pull coverage, its local validation-mode
-Bridge input, the local CA trust scope, and the BFF default-provider label fallback.
+Bridge input, the local CA trust scope, the BFF default-provider fallback and the
+controller's provider Secret watch.
 Private-root upgrade guards are unchanged. The authorization waives only the
 second-human requirement, not CI or other technical gates.
 
