@@ -74,6 +74,7 @@ data:
 {{- $workspace := lookup "v1" "Namespace" "" .Release.Namespace | default dict -}}
 {{- $privateConsumers := dict -}}
 {{- $privateNamespaces := dict -}}
+{{- $privateSandboxes := dict -}}
 {{- $sealedIntent := index $prior.data "intent.json" | mustFromJson -}}
 {{- if and (eq (dig "metadata" "annotations" "kars.azure.com/private-state" "" $workspace) "Pending")
   (dig "metadata" "annotations" "kars.azure.com/private-core-publication" "" $workspace) -}}
@@ -96,6 +97,11 @@ data:
 {{- fail "Private Core continuity namespace name is invalid" -}}
 {{- end -}}
 {{- $_ := set $privateNamespaces $scope.namespace.name (lookup "v1" "Namespace" "" $scope.namespace.name | default dict) -}}
+{{- $scopeFields := dig "metadata" "annotations" dict (get $privateNamespaces $scope.namespace.name) -}}
+{{- $sandboxNamespace := get $scopeFields "kars.azure.com/sandbox-namespace" -}}{{- $sandboxName := get $scopeFields "kars.azure.com/sandbox-name" -}}
+{{- if and (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $sandboxNamespace) (le (len $sandboxNamespace) 63) (regexMatch "^[a-z0-9][a-z0-9.-]*$" $sandboxName) (le (len $sandboxName) 253) -}}
+{{- $_ := set $privateSandboxes $scope.namespace.name (lookup "kars.azure.com/v1alpha1" "KarsSandbox" $sandboxNamespace $sandboxName | default dict) -}}
+{{- end -}}
 {{- range $consumer := $scope.consumers -}}
 {{- $api := include "kars.sre.privateConsumerApi" $consumer.kind -}}
 {{- if or (not (kindIs "string" $consumer.object.name)) (not (regexMatch "^[a-z0-9][a-z0-9.-]*$" $consumer.object.name)) (gt (len $consumer.object.name) 253) -}}
@@ -114,7 +120,7 @@ data:
 {{- end -}}
 {{- end -}}
 {{- include "kars.sre.firstInstallTransition" (dict "root" . "intentMap" $prior "registration" $registration "source" $source "resources" $custom "metricsNodes" $metricsNodes
-  "receipt" $receipt "privateConsumers" $privateConsumers "privateNamespaces" $privateNamespaces "adoptionMap" (lookup "v1" "ConfigMap" .Release.Namespace $adoptionName | default dict)
+  "receipt" $receipt "privateConsumers" $privateConsumers "privateNamespaces" $privateNamespaces "privateSandboxes" $privateSandboxes "adoptionMap" (lookup "v1" "ConfigMap" .Release.Namespace $adoptionName | default dict)
   "catalog" (lookup "v1" "ConfigMap" .Release.Namespace "kars-inference-budget-contracts" | default dict)
   "budgetTls" $budgetTls "privateControllers" (.Files.Get "files/private-consumption.json" | fromJson).controllers
   "privateDefinition" (pick (.Files.Get "files/private-consumption.json" | fromJson) "controllers" "secrets" "tokenAudiences")

@@ -112,6 +112,58 @@ describe("receipt-bound private Core continuity", () => {
   ] as const)("rejects multi-namespace continuity with %s", (_name, change) => {
     const f = multiNamespaceFixture(); change(f); expect(() => render(f)).toThrow();
   });
+  const sreUid = "sre-deployment-uid", receiptKey = `kars.azure.com/private-reconciled-${sreUid}`;
+  function reconciledFixture(): any {
+    const f = multiNamespaceFixture();
+    const live = f.privateConsumers["kars-sre/Deployment/sre"];
+    const baseline = JSON.parse(f.workspace.metadata.annotations[retirementKey]).activation.namespaces[0].consumers[0].templateDigest;
+    live.spec.template.metadata.annotations["kars.azure.com/services-credential-version"] = "rotated-by-controller";
+    Object.assign(f.privateNamespaces["kars-sre"].metadata.annotations, {
+      [`kars.azure.com/private-parent-${sreUid}`]: "sre-epoch", "kars.azure.com/namespace-claim-version": "v1",
+      "kars.azure.com/sandbox-name": "sre", "kars.azure.com/sandbox-namespace": "kars-system", "kars.azure.com/sandbox-uid": "sandbox-uid",
+      [receiptKey]: JSON.stringify({ epoch: "sre-epoch", baseline, structure: "1".repeat(64), template: templateDigest(live),
+        sandbox_uid: "sandbox-uid", generation: 2, model_structure: "2".repeat(64) }),
+    });
+    f.privateSandboxes = { "kars-sre": { metadata: { name: "sre", namespace: "kars-system", uid: "sandbox-uid", generation: 2,
+      annotations: { "kars.azure.com/namespace-uid": "sre-namespace-uid" } } } };
+    return f;
+  }
+  const alterReceipt = (f: any, change: (receipt: any) => void) => {
+    const fields = f.privateNamespaces["kars-sre"].metadata.annotations, receipt = JSON.parse(fields[receiptKey]);
+    change(receipt); fields[receiptKey] = JSON.stringify(receipt);
+  };
+  it("accepts a controller-receipted credential rollout while binding the qualified baseline", () => {
+    const f = reconciledFixture(), before = structuredClone(f);
+    const docs = parseAllDocuments(render(f, true)).map(doc => doc.toJSON()).filter(Boolean);
+    expect(docs.find(doc => doc.metadata.name === "verified").data).toEqual(f.adoptionMap.data);
+    expect(f).toEqual(before);
+  });
+  it.each([
+    ["no receipt", (f: any) => { delete f.privateNamespaces["kars-sre"].metadata.annotations[receiptKey]; }],
+    ["malformed receipt", (f: any) => { f.privateNamespaces["kars-sre"].metadata.annotations[receiptKey] = "{"; }],
+    ["receipt baseline", (f: any) => alterReceipt(f, r => { r.baseline = "f".repeat(64); })],
+    ["receipt epoch", (f: any) => alterReceipt(f, r => { r.epoch = "other-epoch"; })],
+    ["receipt template", (f: any) => alterReceipt(f, r => { r.template = "f".repeat(64); })],
+    ["unreceipted later change", (f: any) => { f.privateConsumers["kars-sre/Deployment/sre"].spec.template.spec.containers[0].image = "changed"; }],
+    ["stale sandbox generation", (f: any) => { f.privateSandboxes["kars-sre"].metadata.generation = 3; }],
+    ["replaced sandbox", (f: any) => { f.privateSandboxes["kars-sre"].metadata.uid = "replacement"; }],
+    ["missing sandbox", (f: any) => { delete f.privateSandboxes; }],
+    ["foreign sandbox namespace binding", (f: any) => { f.privateSandboxes["kars-sre"].metadata.annotations["kars.azure.com/namespace-uid"] = "other"; }],
+    ["unknown receipt field", (f: any) => alterReceipt(f, r => { r.extra = "x"; })],
+    ["non-numeric generation", (f: any) => alterReceipt(f, r => { r.generation = "2"; })],
+    ["missing parent claim", (f: any) => { delete f.privateNamespaces["kars-sre"].metadata.annotations[`kars.azure.com/private-parent-${sreUid}`]; }],
+    ["prestaged namespace", (f: any) => { f.privateNamespaces["kars-sre"].metadata.annotations["kars.azure.com/namespace-prestage"] = "true"; }],
+  ] as const)("rejects controller rollout continuity with %s", (_name, change) => {
+    const f = reconciledFixture(); change(f); expect(() => render(f)).toThrow(/live consumer template changed/);
+  });
+  it("never accepts a receipt for the qualified root controller", () => {
+    const f = reconciledFixture();
+    const root = JSON.parse(f.workspace.metadata.annotations[retirementKey]).activation.root;
+    f.controller.spec.template.metadata.annotations["kars.azure.com/services-credential-version"] = "rotated";
+    f.workspace.metadata.annotations["kars.azure.com/private-reconciled-controller-uid"] = JSON.stringify({ epoch: "current-epoch",
+      baseline: root.templateDigest, structure: "1".repeat(64), template: templateDigest(f.controller), sandbox_uid: "sandbox-uid", generation: 2 });
+    expect(() => render(f)).toThrow(/root template differs from its receipt|live consumer template changed/);
+  });
   function pendingMultiNamespaceFixture(): any {
     const f = multiNamespaceFixture();
     const fields = f.workspace.metadata.annotations;

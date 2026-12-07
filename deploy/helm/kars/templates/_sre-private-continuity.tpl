@@ -15,6 +15,49 @@
 {{- if not $api -}}{{- fail "Private Core continuity consumer kind is unsupported" -}}{{- end -}}
 {{- $api -}}
 {{- end -}}
+{{/* Match reviewedControllerRollout in private-activation-reconciliation.ts:
+     the controller records a receipt only after verifying that a qualified
+     non-root Deployment changed solely by reviewed credential/model rollout.
+     The receipt must name the qualified baseline and the exact live template. */}}
+{{- define "kars.sre.privateReconciledRollout" -}}
+{{- $prefix := "kars.azure.com/private-" -}}
+{{- $consumer := .consumer -}}{{- $scope := .scope -}}{{- $live := .live -}}{{- $sandbox := .sandbox | default dict -}}
+{{- $fields := dig "metadata" "annotations" dict .namespace -}}
+{{- $raw := get $fields (printf "%sreconciled-%s" $prefix $consumer.object.uid) -}}
+{{- $accepted := false -}}
+{{- if and (not .isRoot) (eq $consumer.kind "Deployment") (eq ($live.kind | default "") "Deployment") (eq ($live.apiVersion | default "") "apps/v1")
+  (eq .templateEpoch $scope.epoch) (kindIs "string" $raw) (ne $raw "")
+  (eq (get $fields (printf "%sparent-%s" $prefix $consumer.object.uid)) $scope.epoch)
+  (eq (get $fields "kars.azure.com/namespace-claim-version") "v1")
+  (eq (get $fields "kars.azure.com/sandbox-name") $consumer.object.name)
+  (eq $scope.namespace.name (print "kars-" $consumer.object.name))
+  (ne (get $fields "kars.azure.com/sandbox-namespace") "")
+  (not (hasKey $fields "kars.azure.com/namespace-prestage"))
+  (empty (dig "metadata" "ownerReferences" list .namespace)) -}}
+{{- if le (len $raw) 8192 -}}
+{{- $receipt := fromJson $raw -}}
+{{- $names := keys $receipt | sortAlpha -}}
+{{- $required := list "baseline" "epoch" "generation" "sandbox_uid" "structure" "template" -}}
+{{- if or (eq ($names | toRawJson) ($required | toRawJson)) (eq ($names | toRawJson) (append $required "model_structure" | sortAlpha | toRawJson)) -}}
+{{- $strings := true -}}
+{{- range $name := without $names "generation" -}}{{- if not (kindIs "string" (get $receipt $name)) -}}{{- $strings = false -}}{{- end -}}{{- end -}}
+{{- $generation := toJson $receipt.generation -}}
+{{- if and $strings (regexMatch "^[1-9][0-9]*$" $generation) (regexMatch "^[a-f0-9]{64}$" $receipt.structure)
+  (or (not (hasKey $receipt "model_structure")) (regexMatch "^[a-f0-9]{64}$" (get $receipt "model_structure")))
+  (eq $receipt.epoch $scope.epoch) (eq $receipt.baseline $consumer.templateDigest) (eq $receipt.template .digest)
+  (ne $receipt.sandbox_uid "") (eq $receipt.sandbox_uid (get $fields "kars.azure.com/sandbox-uid"))
+  (eq (dig "metadata" "uid" "" $sandbox) $receipt.sandbox_uid) (eq (dig "metadata" "name" "" $sandbox) $consumer.object.name)
+  (eq (dig "metadata" "namespace" "" $sandbox) (get $fields "kars.azure.com/sandbox-namespace"))
+  (not (dig "metadata" "deletionTimestamp" "" $sandbox))
+  (eq (toJson (dig "metadata" "generation" "" $sandbox)) $generation)
+  (has (dig "metadata" "annotations" "kars.azure.com/namespace-uid" $scope.namespace.uid $sandbox) (list $scope.namespace.uid)) -}}
+{{- $accepted = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $accepted -}}
+{{- end -}}
 {{/* Match private-activation.ts: reviewed workloads without private authority
      are not epoch-stamped. Read material names from the maintained bundle. */}}
 {{- define "kars.sre.consumesPrivateAuthority" -}}
@@ -253,6 +296,7 @@
 {{- $definition := required "Private Core continuity requires the maintained private-material definition" .privateDefinition -}}
 {{- $liveConsumers := .privateConsumers | default dict -}}
 {{- $liveNamespaces := .privateNamespaces | default dict -}}
+{{- $liveSandboxes := .privateSandboxes | default dict -}}
 {{- $names := dict -}}{{- $namespaceUids := dict -}}{{- $bindings := dict -}}{{- $uids := dict -}}{{- $hasRoot := false -}}
 {{- range $scope := $proof.activation.namespaces -}}
 {{- $scopeName := $scope.namespace.name | default "" -}}{{- $scopeUid := $scope.namespace.uid | default "" -}}
@@ -287,7 +331,8 @@
 {{- $lookupId := $id -}}
 {{- if ne $scopeName $namespace.name -}}{{- $lookupId = printf "%s/%s" $scopeName $id -}}{{- end -}}
 {{- $live := get $liveConsumers $lookupId | default dict -}}
-{{- if and (eq $scopeName $namespace.name) (eq $consumer.kind "Deployment") (eq $consumer.object.name $deployment.name) -}}
+{{- $isRoot := and (eq $scopeName $namespace.name) (eq $consumer.kind "Deployment") (eq $consumer.object.name $deployment.name) -}}
+{{- if $isRoot -}}
 {{- $live = $controller -}}{{- $hasRoot = true -}}
 {{- else if or (ne ($live.kind | default "") $consumer.kind) (ne ($live.apiVersion | default "") $api) -}}
 {{- fail "Private Core continuity requires every reviewed live consumer" -}}
@@ -313,8 +358,12 @@
 {{- if not $currentTemplate.metadata.annotations -}}{{- $_ := unset $currentTemplate.metadata "annotations" -}}{{- end -}}
 {{- end -}}
 {{- $digest := include "kars.sre.privateCanonical" $currentTemplate | sha256sum -}}
-{{- if ne $digest $consumer.templateDigest -}}{{- fail "Private Core continuity live consumer template changed" -}}{{- end -}}
-{{- $bound := dict "kind" $consumer.kind "object" (pick $consumer.object "name" "uid") "templateDigest" $digest -}}
+{{- if and (ne $digest $consumer.templateDigest)
+  (ne (include "kars.sre.privateReconciledRollout" (dict "consumer" $consumer "scope" $scope "live" $live "namespace" $liveNamespace
+    "sandbox" (get $liveSandboxes $scopeName) "isRoot" $isRoot "templateEpoch" $epoch "digest" $digest)) "true") -}}
+{{- fail "Private Core continuity live consumer template changed" -}}
+{{- end -}}
+{{- $bound := dict "kind" $consumer.kind "object" (pick $consumer.object "name" "uid") "templateDigest" $consumer.templateDigest -}}
 {{- $_ := set $ordered (include "kars.sre.privateCanonical" $bound) $bound -}}
 {{- end -}}
 {{- $scopeConsumers := list -}}
