@@ -38,6 +38,17 @@ technical gates were waived. No delegation is inferred by default.
 
 ## Source-bound beta approval exceptions
 
+For Azure/kars#652, the sole maintainer's same authorization ("I am the only
+maintainers - please feel free to sign it off" and "I am telling you I am theonly
+one so I authorise you to bypass that") covers the
+[Core CA publication receipt wait](2026-12-07-core-ca-publication-receipt-wait.md)
+at source `790d6e8f9b0bd8d6d76659432725ba6ec01469ce` against base
+`033f9e24a4e6d126a3e44f5b79abeeb104abea87` (after Azure/kars#651). It covers only
+the installer's time-limited, read-only wait for controller rollout receipts before
+a CA-changing Core upgrade. The Helm continuity guard is unchanged. The
+authorization waives only the second-human requirement, not CI or other technical
+gates.
+
 For Azure/kars#638's activation successor, the sole maintainer wrote "I am the
 only maintainers - please feel free to sign it off" and "I am telling you I am
 theonly one so I authorise you to bypass that". The record,
