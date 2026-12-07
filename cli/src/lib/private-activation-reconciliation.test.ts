@@ -6,6 +6,8 @@ import { PRIVATE_PREFIX as P, record, templateDigest, type Execute } from "./pri
 import { projectObserver } from "./private-activation-observer.js";
 import { reviewedControllerRollout } from "./private-activation-reconciliation.js";
 
+const GRANTS = "karscredentialgrants.kars.azure.com";
+
 function fixture(rolloutField = "kars.azure.com/inference-providers-version", legacyProjection = false) {
   const epoch = "a".repeat(64);
   const identity = { name: "sre", uid: "deployment-uid", resourceVersion: "1" };
@@ -27,12 +29,14 @@ function fixture(rolloutField = "kars.azure.com/inference-providers-version", le
   } } };
   const sandbox = { metadata: { name: "sre", namespace: "core", uid: "sandbox-uid", resourceVersion: "1", generation: 2,
     annotations: { "kars.azure.com/namespace-uid": "namespace-uid" } } };
+  const grant = { spec: { privateActivation: { namespaces: [{ namespace: scope.namespace, epoch }] } } };
   const calls: string[][] = [];
   const execute: Execute = async args => {
     calls.push(args);
     if (args[0] !== "get") throw new Error("Read-only review required");
     if (args[1] === "namespace") return JSON.stringify(namespace);
     if (args[1] === "karssandbox") return JSON.stringify(sandbox);
+    if (args[1] === GRANTS) return JSON.stringify(grant);
     throw new Error("No retained ReplicaSets");
   };
   const verify = () => reviewedControllerRollout(execute, scope, consumer, current);
@@ -226,4 +230,47 @@ describe("protected controller rollout receipts", () => {
       expect(await f.verify()).toBe(false);
     },
   );
+});
+
+describe("controller rollouts before scope publication", () => {
+  // Stamping Qualified makes the controller re-mint credentials and roll the consumer before the grant
+  // publishes the epoch, so no projector receipt can exist yet.
+  function staged(grant: "missing" | "other-epoch" | "published") {
+    const field = "kars.azure.com/services-credential-version";
+    const f = fixture(field);
+    delete f.namespace.metadata.annotations[`${P}reconciled-${f.consumer.object.uid}`];
+    f.consumer.templateDigest = templateDigest(f.current);
+    const replica = { ...structuredClone(f.current), kind: "ReplicaSet", metadata: { namespace: "kars-sre", ownerReferences: [
+      { apiVersion: "apps/v1", kind: "Deployment", name: "sre", uid: f.consumer.object.uid, controller: true },
+    ] } };
+    Object.assign(replica.spec.template.metadata.labels, { "pod-template-hash": "reviewed" });
+    f.current.spec.template.metadata.annotations[field] = "two";
+    const published = { spec: { privateActivation: { namespaces: [{ namespace: f.scope.namespace,
+      epoch: grant === "other-epoch" ? "c".repeat(64) : f.scope.epoch }] } } };
+    const execute: Execute = async args => {
+      if (args[0] !== "get") throw new Error("Read-only review required");
+      if (args[1] === "namespace") return JSON.stringify(f.namespace);
+      if (args[1] === "karssandbox") return JSON.stringify(f.sandbox);
+      if (args[1] === GRANTS) return grant === "missing" ? "" : JSON.stringify(published);
+      if (args[1] === "replicasets.apps") return JSON.stringify({ items: [replica] });
+      throw new Error(`Unexpected read ${args.join(" ")}`);
+    };
+    return { ...f, verify: () => reviewedControllerRollout(execute, f.scope, f.consumer, f.current) };
+  }
+
+  it.each(["missing", "other-epoch"] as const)("accepts history-proven credential rollouts while unpublished: %s grant", async grant => {
+    expect(await staged(grant).verify()).toBe(true);
+  });
+
+  it("requires a projector receipt once the grant publishes the scope epoch", async () => {
+    expect(await staged("published").verify()).toBe(false);
+  });
+
+  it.each(["image", "label", "observer"])("rejects non-rollout template drift while unpublished: %s", async fault => {
+    const f = staged("missing");
+    if (fault === "image") f.current.spec.template.spec.containers[0]!.image = "changed";
+    if (fault === "label") Object.assign(f.current.spec.template.metadata.labels, { extra: "changed" });
+    if (fault === "observer") Object.assign(f.current.spec.template.metadata.annotations, { [OBSERVER]: "observer:1" });
+    expect(await f.verify().catch(() => false)).toBe(false);
+  });
 });

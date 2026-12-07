@@ -57,7 +57,19 @@ function modelStructure(value: unknown, projectCredentials = true, projectObserv
   return structure(current, projectCredentials, projectObservations);
 }
 
-/** History is allowed only for operator migration review; ordinary continuity needs a projector receipt. */
+async function publishedEpoch(execute: Execute, workspace: string, scope: NamespaceReview): Promise<boolean> {
+  const raw = await execute(["get", "karscredentialgrants.kars.azure.com", "workspace", "-n", workspace, "--ignore-not-found", "-o", "json"]);
+  if (!raw.trim()) return false;
+  const scopes = at(JSON.parse(raw), "spec", "privateActivation", "namespaces");
+  return Array.isArray(scopes) && scopes.some(value => at(value, "namespace", "name") === scope.namespace.name
+    && at(value, "namespace", "uid") === scope.namespace.uid && at(value, "epoch") === scope.epoch);
+}
+
+/**
+ * A projector receipt is required once the workspace grant publishes this scope epoch. The controller can
+ * write receipts only after that publication, so an unpublished (staging or interrupted) epoch, or explicit
+ * operator migration review, may instead use retained ReplicaSet history limited to credential rollout fields.
+ */
 export async function reviewedControllerRollout(
   execute: Execute, scope: NamespaceReview, consumer: NamespaceReview["consumers"][number],
   current: unknown, allowHistory = false,
@@ -69,7 +81,6 @@ export async function reviewedControllerRollout(
   const namespace = await read(execute, "namespace", scope.namespace.name);
   const fields = record(at(namespace, "metadata", "annotations"));
   const raw = fields[`${P}reconciled-${consumer.object.uid}`];
-  if (raw === undefined && !allowHistory) return false;
   const workspace = fields["kars.azure.com/sandbox-namespace"];
   if (reviewed(namespace).uid !== scope.namespace.uid || fields[`${P}epoch`] !== scope.epoch
     || fields[`${P}parent-${consumer.object.uid}`] !== scope.epoch
@@ -78,6 +89,7 @@ export async function reviewedControllerRollout(
     || scope.namespace.name !== `kars-${consumer.object.name}` || typeof workspace !== "string" || !workspace
     || fields["kars.azure.com/namespace-prestage"] !== undefined
     || (at(namespace, "metadata", "ownerReferences") as unknown[] | undefined)?.length) return false;
+  if (raw === undefined && !allowHistory && await publishedEpoch(execute, workspace, scope)) return false;
   const sandbox = await read(execute, "karssandbox", consumer.object.name, workspace);
   const generation = at(sandbox, "metadata", "generation");
   const bound = at(sandbox, "metadata", "annotations", "kars.azure.com/namespace-uid");

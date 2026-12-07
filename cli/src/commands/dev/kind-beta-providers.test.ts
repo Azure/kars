@@ -11,7 +11,7 @@ import { execa } from "execa";
 import { rootCertificates } from "node:tls";
 import { assertRetiredRoot } from "../../lib/private-activation-retirement.js";
 import { type Execute, type PrivateActivation } from "../../lib/private-activation.js";
-import { setupWorkspaceProviders } from "../../lib/workspace-provider-setup.js";
+import { setupWorkspaceProviders, waitForWorkspaceProviders } from "../../lib/workspace-provider-setup.js";
 import { completeKindBetaProviderSetup, issueKindBudgetIdentity, rotateKindProviderBudget, setupInstalledKindBetaProviders } from "./kind-beta-providers.js";
 import type { BetaExecute } from "./kind-beta.js";
 
@@ -37,6 +37,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.mocked(assertRetiredRoot).mockReset().mockResolvedValue();
   vi.mocked(setupWorkspaceProviders).mockReset().mockResolvedValue();
+  vi.mocked(waitForWorkspaceProviders).mockReset().mockResolvedValue();
 });
 afterAll(() => { for (const value of directories) rmSync(value, { recursive: true, force: true }); });
 
@@ -159,6 +160,28 @@ describe("Kind provider budget identity", () => {
     await expect(completeKindBetaProviderSetup(f.execute, f.dir, run, publish)).rejects.toThrow("differs from the installed");
     expect(publish).not.toHaveBeenCalled();
   });
+  it.each(["none", "authority", "publication", "runtime"])("publishes credentials after authority but before SRE readiness (failure: %s)", async failure => {
+    const f = fixture(), run = vi.fn<BetaExecute>(async () => ({ stdout: "" }));
+    const publish = vi.fn(async () => {
+      if (failure === "publication") throw new Error("publication failed");
+    });
+    if (failure === "authority") vi.mocked(waitForWorkspaceProviders).mockRejectedValueOnce(new Error("authority failed"));
+    const execute: Execute = async (args, input) => {
+      if (args.includes("deployment/sre") || args.includes("karssreregistration/canonical")) {
+        expect(publish).toHaveBeenCalledOnce();
+        if (failure === "runtime") throw new Error("runtime failed");
+      }
+      return f.execute(args, input);
+    };
+    const attempt = completeKindBetaProviderSetup(execute, f.dir, run, async () => {}, undefined, publish);
+    if (failure === "none") await attempt;
+    else await expect(attempt).rejects.toThrow(`${failure} failed`);
+    expect(publish).toHaveBeenCalledTimes(failure === "authority" ? 0 : 1);
+    if (failure !== "authority") {
+      expect(publish.mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(waitForWorkspaceProviders).mock.invocationCallOrder[0]!);
+    }
+    expect(f.execute.mock.calls.some(([args]) => args.includes("karssreregistration/canonical"))).toBe(failure === "none");
+  });
 });
 
 describe("installed Kind provider setup", () => {
@@ -188,14 +211,30 @@ describe("installed Kind provider setup", () => {
       return { stdout: await f.execute(command, options?.input) };
     });
     const installCore = vi.fn(async (...args: any[]) => {
-      values = JSON.parse(readFileSync(args[5][0], "utf8")); adoption = "{}"; admission = structuredClone(policy.spec);
+      const selected = JSON.parse(readFileSync(args[5][0], "utf8"));
+      if (!adoption && selected.controller?.upgradePrecondition) {
+        throw new Error("Controller upgrade fence requires completed adoption");
+      }
+      values = selected; adoption = "{}"; admission = structuredClone(policy.spec);
     });
     return { ...f, container, controller, run, installCore, setProfile: (value: string) => { values.global.installationProfile = value; },
       outdated: () => { adoption = "{}"; admission.variables = []; },
       wrongCA: () => { trustedCA = rootCertificates[0]!; }, saved: () => values,
-      setup: () => setupInstalledKindBetaProviders("chosen", "/private/config", f.dir, chart, tools, run, installCore),
+      setup: (writer?: { name: string; uid: string }, publishInput?: () => Promise<void>) =>
+        setupInstalledKindBetaProviders("chosen", "/private/config", f.dir, chart, tools, run, installCore, writer, publishInput),
     };
   }
+  it.each([false, true])("forwards the reviewed writer source through installed qualification (Core-only: %s)", async coreOnly => {
+    const f = installed();
+    const writer = { name: "kars-provider-installer", uid: "installer-uid" };
+    const publish = vi.fn(async () => {});
+    await f.setup(coreOnly ? writer : undefined, publish);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(setupWorkspaceProviders).toHaveBeenCalledOnce();
+    const options = vi.mocked(setupWorkspaceProviders).mock.calls[0][1];
+    if (coreOnly) { expect(options.installerWriter).toEqual(writer); expect(options.bridgeNamespace).toBeUndefined(); }
+    else { expect(options.bridgeNamespace).toBe("kars-system"); expect(options.installerWriter).toBeUndefined(); }
+  });
   it.each(["production", "foreign-container", "wrong-CA"])("refuses %s before enrollment, issuance or Helm mutation", async fault => {
     const f = installed(); if (fault === "production") f.setProfile("production");
     if (fault === "foreign-container") f.container.Config.Labels["io.x-k8s.kind.cluster"] = "other";
@@ -206,12 +245,21 @@ describe("installed Kind provider setup", () => {
   it("adopts once, preserves installed values, then fences the CA-only publication and resumes without another upgrade", async () => {
     const f = installed(); await f.rotate(); f.state.phase = "restoring"; f.setState();
     await f.setup(); expect(f.installCore).toHaveBeenCalledTimes(2);
-    expect(f.installCore.mock.calls[0]![9]).toEqual({ kubeconfig: "/private/config", fencedControllerNoop: true });
+    expect(f.installCore.mock.calls[0]![9]).toEqual({ kubeconfig: "/private/config", fencedControllerNoop: false });
+    const initialValues = JSON.parse(readFileSync(f.installCore.mock.calls[0]![5][0], "utf8"));
+    expect(initialValues.controller?.upgradePrecondition).toBeUndefined();
     expect(f.installCore.mock.calls[1]![9]).toEqual({ kubeconfig: "/private/config", fencedControllerNoop: true });
     expect(f.saved().controller.upgradePrecondition).toEqual({ uid: "kars-controller-uid", resourceVersion: "1" });
     expect(f.saved().inferenceBudget.caBundle).toBe(nextIdentity.ca); expect(f.saved().unrelated).toBe("preserve");
     expect(f.saved().schemaHook.enabled).toBe(false);
     await f.setup(); expect(f.installCore).toHaveBeenCalledTimes(2);
+  });
+  it("does not begin provider activation when initial Helm adoption fails", async () => {
+    const f = installed();
+    f.installCore.mockRejectedValueOnce(new Error("initial adoption failed"));
+    await expect(f.setup()).rejects.toThrow("initial adoption failed");
+    expect(setupWorkspaceProviders).not.toHaveBeenCalled();
+    expect(waitForWorkspaceProviders).not.toHaveBeenCalled();
   });
   it("repairs installed policy while preserving the stopped root, then publishes CA with restored replicas", async () => {
     const f = installed(); await f.rotate(); f.state.phase = "restoring"; f.setState(); f.outdated();
