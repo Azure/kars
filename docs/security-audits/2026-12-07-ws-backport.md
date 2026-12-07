@@ -22,8 +22,9 @@ Both packages already use `ws`. No dependency, endpoint, listener, package scrip
 
 ## T2: Security-control change? (NEUTRAL)
 
-The dependency update addresses the advisory. Registry origin and integrity verification are retained.
-Application authentication, AgentMesh transport policy and CI audit requirements are unchanged.
+The dependency update addresses the advisory. Registry origin, integrity verification,
+application authentication and AgentMesh transport policy are unchanged. The review
+exception below changes only the second-signature requirement for this exact backport.
 
 ## T3: Availability / fail-open risk? (REDUCED)
 
@@ -44,7 +45,11 @@ The checks below cover normal transport behavior, not a load test or installed-c
 
 Accept the two-lockfile backport at the reviewed source. On 2026-12-07, maintainer
 `@pallakatos` authorized Copilot to record the maintainer's sign-off for this audit.
-This is one maintainer sign-off, not an independent review, a waiver of required checks,
-or approval of the separate concierge PR.
+The maintainer subsequently authorized waiving the second signature for this backport
+as the sole maintainer. Copilot recorded that decision; it did not provide an independent
+human review. The exception does not cover later source changes or the separate
+concierge PR, and grants no exception to technical checks or GitHub branch protection.
+
+Beta-approval-exception: Azure/kars#649; source=0535ba7bb13281d13c7a1edb0d685f0300d56b71; base=754110953bf9cccbb7545a71782c38a59087ea2f
 
 Signed-off-by: Pal Lakatos-Toth <lakatos.toth.pal@gmail.com>

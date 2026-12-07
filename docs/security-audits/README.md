@@ -208,6 +208,13 @@ on a review-only refusal, with immediate full protection restoration. Required
 CI, scans, signed-release checks and fresh Kind customer acceptance are not
 waived. Preparing this record does not publish, merge, release or alter protections.
 
+For Azure/kars#649, the sole maintainer explicitly waived the second signature for
+the [ws 8.23.0 backport](2026-12-07-ws-backport.md) at source
+`0535ba7bb13281d13c7a1edb0d685f0300d56b71` against base
+`754110953bf9cccbb7545a71782c38a59087ea2f`. This covers only the reviewed Mesh
+and OpenClaw lockfile changes. It does not waive technical checks, alter GitHub
+branch protection, or authorize the separate Azure/kars#638 concierge change.
+
 For each exception, the gate requires its exact committed record, signer and source/base marker,
 the exact review base, and the approved source as an ancestor. Every tracked
 file must match that source except the four explicitly reviewed approval-plumbing
