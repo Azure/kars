@@ -55,7 +55,7 @@ RUN go test -race -count=1 -v /packaging/tests/probe.go /packaging/tests/probe_t
     && CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /out/probe /packaging/tests/probe.go
 ENTRYPOINT ["/out/probe"]
 
-FROM mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:6b85a86416a29cdcfd404e9fbd9c5ef49cc0612882cecc702535dcac39c9446c AS runtime
+FROM mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:84b96d08965f8a5ecd638076e9dc2e3e11ba306b980a6ab8882dd8110b08170a AS runtime
 LABEL org.opencontainers.image.title="Kars Dex security rebuild" \
     org.opencontainers.image.description="Dex v2.46.1 with disclosed Kars test, dependency and packaging patches; not an unmodified upstream image" \
     org.opencontainers.image.version="v2.46.1-kars.1" \
