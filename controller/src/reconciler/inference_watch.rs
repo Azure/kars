@@ -4,9 +4,28 @@
 use std::sync::Arc;
 
 use k8s_openapi::api::core::v1::{ConfigMap, Secret};
-use kube::{ResourceExt, runtime::reflector::ObjectRef};
+use kube::{
+    Api, Client, ResourceExt,
+    runtime::{controller::Controller, reflector::ObjectRef},
+};
 
 use crate::crd::KarsSandbox;
+
+/// Watch provider source Secrets so mirrored router credentials follow changes.
+pub(super) fn watch_provider_sources(
+    controller: Controller<KarsSandbox>,
+    client: Client,
+) -> Controller<KarsSandbox> {
+    let store = controller.store();
+    controller.watches(
+        Api::<Secret>::all(client),
+        crate::watch_config::bounded().fields(&format!(
+            "metadata.name={}",
+            super::inference::PROVIDERS_SECRET
+        )),
+        move |secret| provider_sandboxes(&secret, &store.state()),
+    )
+}
 
 /// Requeue sandboxes whose routers mirror a changed or removed provider Secret.
 pub(super) fn provider_sandboxes(
