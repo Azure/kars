@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { execa } from "execa";
 import { rootCertificates } from "node:tls";
 import { assertRetiredRoot } from "../../lib/private-activation-retirement.js";
+import { awaitPrivateCoreContinuity } from "../../lib/private-activation-continuity.js";
 import { type Execute, type PrivateActivation } from "../../lib/private-activation.js";
 import { setupWorkspaceProviders, waitForWorkspaceProviders } from "../../lib/workspace-provider-setup.js";
 import { completeKindBetaProviderSetup, issueKindBudgetIdentity, rotateKindProviderBudget, setupInstalledKindBetaProviders } from "./kind-beta-providers.js";
@@ -17,6 +18,9 @@ import type { BetaExecute } from "./kind-beta.js";
 
 vi.mock("../../lib/private-activation-retirement.js", async original => ({
   ...await original<object>(), assertRetiredRoot: vi.fn(async () => {}),
+}));
+vi.mock("../../lib/private-activation-continuity.js", async original => ({
+  ...await original<object>(), awaitPrivateCoreContinuity: vi.fn(async () => {}),
 }));
 vi.mock("../../lib/workspace-provider-setup.js", () => ({
   setupWorkspaceProviders: vi.fn(async () => {}), waitForWorkspaceProviders: vi.fn(async () => {}),
@@ -36,6 +40,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   vi.mocked(assertRetiredRoot).mockReset().mockResolvedValue();
+  vi.mocked(awaitPrivateCoreContinuity).mockReset().mockResolvedValue();
   vi.mocked(setupWorkspaceProviders).mockReset().mockResolvedValue();
   vi.mocked(waitForWorkspaceProviders).mockReset().mockResolvedValue();
 });
@@ -252,7 +257,19 @@ describe("installed Kind provider setup", () => {
     expect(f.saved().controller.upgradePrecondition).toEqual({ uid: "kars-controller-uid", resourceVersion: "1" });
     expect(f.saved().inferenceBudget.caBundle).toBe(nextIdentity.ca); expect(f.saved().unrelated).toBe("preserve");
     expect(f.saved().schemaHook.enabled).toBe(false);
+    expect(awaitPrivateCoreContinuity).toHaveBeenCalledOnce();
+    expect(vi.mocked(awaitPrivateCoreContinuity).mock.calls[0]![1]).toBe("kars-system");
+    expect(vi.mocked(awaitPrivateCoreContinuity).mock.invocationCallOrder[0]!)
+      .toBeLessThan(f.installCore.mock.invocationCallOrder[1]!);
     await f.setup(); expect(f.installCore).toHaveBeenCalledTimes(2);
+    expect(awaitPrivateCoreContinuity).toHaveBeenCalledOnce();
+  });
+  it("does not publish CA trust when the controller never records the reviewed rollout", async () => {
+    const f = installed(); await f.rotate(); f.state.phase = "restoring"; f.setState();
+    vi.mocked(awaitPrivateCoreContinuity).mockRejectedValueOnce(new Error("Controller has not recorded a reviewed rollout receipt"));
+    await expect(f.setup()).rejects.toThrow("reviewed rollout receipt");
+    expect(f.installCore).toHaveBeenCalledOnce();
+    expect(f.saved().inferenceBudget.caBundle).toBe(oldIdentity.ca);
   });
   it("does not begin provider activation when initial Helm adoption fails", async () => {
     const f = installed();

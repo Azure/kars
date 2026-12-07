@@ -69,10 +69,11 @@ async function publishedEpoch(execute: Execute, workspace: string, scope: Namesp
  * A projector receipt is required once the workspace grant publishes this scope epoch. The controller can
  * write receipts only after that publication, so an unpublished (staging or interrupted) epoch, or explicit
  * operator migration review, may instead use retained ReplicaSet history limited to credential rollout fields.
+ * `receiptOnly` matches the Core chart continuity guard, which never accepts history.
  */
 export async function reviewedControllerRollout(
   execute: Execute, scope: NamespaceReview, consumer: NamespaceReview["consumers"][number],
-  current: unknown, allowHistory = false,
+  current: unknown, allowHistory = false, receiptOnly = false,
 ): Promise<boolean> {
   if (consumer.kind !== "Deployment" || at(current, "kind") !== "Deployment"
     || at(current, "apiVersion") !== "apps/v1" || reviewed(current).uid !== consumer.object.uid
@@ -89,7 +90,7 @@ export async function reviewedControllerRollout(
     || scope.namespace.name !== `kars-${consumer.object.name}` || typeof workspace !== "string" || !workspace
     || fields["kars.azure.com/namespace-prestage"] !== undefined
     || (at(namespace, "metadata", "ownerReferences") as unknown[] | undefined)?.length) return false;
-  if (raw === undefined && !allowHistory && await publishedEpoch(execute, workspace, scope)) return false;
+  if (raw === undefined && (receiptOnly || (!allowHistory && await publishedEpoch(execute, workspace, scope)))) return false;
   const sandbox = await read(execute, "karssandbox", consumer.object.name, workspace);
   const generation = at(sandbox, "metadata", "generation");
   const bound = at(sandbox, "metadata", "annotations", "kars.azure.com/namespace-uid");

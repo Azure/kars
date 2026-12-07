@@ -1,8 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PRIVATE_PREFIX as P, record, templateDigest, type Execute } from "./private-activation.js";
+import { awaitPrivateCoreContinuity } from "./private-activation-continuity.js";
 import { projectObserver } from "./private-activation-observer.js";
 import { reviewedControllerRollout } from "./private-activation-reconciliation.js";
 
@@ -40,7 +41,24 @@ function fixture(rolloutField = "kars.azure.com/inference-providers-version", le
     throw new Error("No retained ReplicaSets");
   };
   const verify = () => reviewedControllerRollout(execute, scope, consumer, current);
-  return { current, consumer, scope, receipt, namespace, sandbox, calls, verify };
+  return { current, consumer, scope, receipt, namespace, sandbox, calls, verify, execute };
+}
+
+function qualifiedCore(f: ReturnType<typeof fixture>) {
+  const controller = { kind: "Deployment", object: { name: "kars-controller", uid: "controller-uid", resourceVersion: "1" },
+    templateDigest: "c".repeat(64) };
+  const rootScope = { namespace: { name: "kars-system", uid: "root-uid", resourceVersion: "1" }, consumers: [controller] };
+  const activation = { contract: "kars.azure.com/private-consumption/v1", phase: "qualified", bundleRevision: "d".repeat(64),
+    root: { namespace: rootScope.namespace, account: { name: "kars-controller", uid: "account-uid", resourceVersion: "1" },
+      deployment: controller.object, templateDigest: controller.templateDigest, replicaIntent: 1 },
+    profile: "kcm-certificate", controllerUids: {}, namespaces: [rootScope, f.scope] };
+  const root = { metadata: { ...rootScope.namespace, annotations: {
+    [`${P}state`]: "Qualified",
+    [`${P}root-retirement`]: JSON.stringify({ version: 2, retirement: "{}", retirementDigest: "e".repeat(64), activation }),
+  } } };
+  const execute: Execute = async args => args[1] === "namespace" && args[2] === "kars-system" ? JSON.stringify(root)
+    : args[1] === "deployment" ? JSON.stringify(f.current) : f.execute(args);
+  return { root, execute };
 }
 
 const OBSERVER = "kars.azure.com/services-observer-version";
@@ -150,6 +168,44 @@ describe("protected controller rollout receipts", () => {
     expect(await reviewedControllerRollout(execute, f.scope, f.consumer, f.current, true)).toBe(false);
     Object.assign(f.current, structuredClone(f.baseline));
     expect(await reviewedControllerRollout(execute, f.scope, f.consumer, f.current, true)).toBe(true);
+  });
+  it("requires the controller receipt in receipt-only mode even before epoch publication", async () => {
+    const f = fixture();
+    delete f.namespace.metadata.annotations[`${P}reconciled-${f.consumer.object.uid}`];
+    const baseline = structuredClone(f.current);
+    f.consumer.templateDigest = templateDigest(baseline);
+    f.current.spec.template.metadata.annotations["kars.azure.com/inference-providers-version"] = "two";
+    const replica = { ...baseline, kind: "ReplicaSet", metadata: { namespace: "kars-sre", ownerReferences: [
+      { apiVersion: "apps/v1", kind: "Deployment", name: "sre", uid: f.consumer.object.uid, controller: true },
+    ] } };
+    const execute: Execute = async args => JSON.stringify(args[1] === "namespace" ? f.namespace
+      : args[1] === "karssandbox" ? f.sandbox : args[1] === GRANTS ? {} : { items: [replica] });
+    expect(await reviewedControllerRollout(execute, f.scope, f.consumer, f.current)).toBe(true);
+    expect(await reviewedControllerRollout(execute, f.scope, f.consumer, f.current, true, true)).toBe(false);
+  });
+  it("waits for the controller receipt before a guarded Core upgrade instead of racing it", async () => {
+    const f = fixture();
+    const field = `${P}reconciled-${f.consumer.object.uid}`;
+    const receipt = f.namespace.metadata.annotations[field]!;
+    delete f.namespace.metadata.annotations[field];
+    let polls = 0;
+    await awaitPrivateCoreContinuity(qualifiedCore(f).execute, "kars-system", { sleep: async () => {
+      if (++polls === 2) f.namespace.metadata.annotations[field] = receipt;
+    } });
+    expect(polls).toBe(2);
+  });
+  it("reports the unreconciled consumer at the deadline and is inert outside qualified continuity", async () => {
+    const f = fixture();
+    delete f.namespace.metadata.annotations[`${P}reconciled-${f.consumer.object.uid}`];
+    const core = qualifiedCore(f);
+    const sleep = vi.fn(async () => {});
+    await expect(awaitPrivateCoreContinuity(core.execute, "kars-system", { timeoutMs: 0, sleep }))
+      .rejects.toThrow("Controller has not recorded a reviewed rollout receipt for kars-sre/sre; Core was not upgraded");
+    core.root.metadata.annotations[`${P}state`] = "Pending";
+    f.calls.length = 0;
+    await awaitPrivateCoreContinuity(core.execute, "kars-system", { timeoutMs: 0, sleep });
+    expect(sleep).not.toHaveBeenCalled();
+    expect(f.calls).toEqual([]);
   });
   it.each(["kars.azure.com/inference-providers-version", "kars.azure.com/credential-projection-version"])(
     "accepts repeated %s rotations only with a current receipt after ReplicaSets are collected", async field => {

@@ -7,6 +7,7 @@ import { readBoundedFileSync } from "../../lib/bounded-file.js";
 import path from "node:path";
 import { assertRetiredRoot, retirementState } from "../../lib/private-activation-retirement.js";
 import { canonical, read, type Execute, type PrivateActivation } from "../../lib/private-activation.js";
+import { awaitPrivateCoreContinuity } from "../../lib/private-activation-continuity.js";
 import { setupWorkspaceProviders, waitForWorkspaceProviders } from "../../lib/workspace-provider-setup.js";
 import type { BetaExecute, BetaTools } from "./kind-beta.js";
 import type { installLocalCoreChart } from "./local-k8s.js";
@@ -266,6 +267,7 @@ export async function setupInstalledKindBetaProviders(cluster: string, kubeconfi
   await completeKindBetaProviderSetup(execute, directory, local, async ca => {
     const saved = await values();
     if (saved.inferenceBudget.caBundle === ca) return;
+    await awaitPrivateCoreContinuity(execute, "kars-system");
     saved.inferenceBudget.caBundle = ca;
     saved.schemaHook = { ...saved.schemaHook, enabled: false };
     await upgrade(saved, true);
