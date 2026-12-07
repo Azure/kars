@@ -73,6 +73,45 @@ fn bootstrap_model_preserves_the_explicit_core_provider_and_default() {
 }
 
 #[test]
+fn core_inference_default_provider_classifies_a_github_only_install() {
+    use super::providers::configured_provider;
+    use k8s_openapi::api::core::v1::EnvVar;
+    let id = |env: serde_json::Value| {
+        configured_provider(&serde_json::from_value::<Vec<EnvVar>>(env).unwrap()).map(|p| p.0)
+    };
+    // Core renders blank endpoint values when only GitHub Copilot is configured.
+    assert_eq!(
+        id(json!([
+            {"name":"KARS_TASK_DEFAULT_PROVIDER","value":"github-copilot"},
+            {"name":"AZURE_OPENAI_ENDPOINT","value":""},
+            {"name":"FOUNDRY_ENDPOINT","value":""},
+        ]))
+        .as_deref(),
+        Some("github-copilot")
+    );
+    assert_eq!(
+        id(json!([
+            {"name":"KARS_PROVIDER","value":"github-models"},
+            {"name":"KARS_TASK_DEFAULT_PROVIDER","value":"github-copilot"},
+        ]))
+        .as_deref(),
+        Some("github-models")
+    );
+    assert_eq!(
+        id(json!([
+            {"name":"KARS_TASK_DEFAULT_PROVIDER","value":"custom-vendor"},
+            {"name":"FOUNDRY_ENDPOINT","value":"https://example.cognitiveservices.azure.com/"},
+        ]))
+        .as_deref(),
+        Some("azure-foundry")
+    );
+    assert_eq!(
+        id(json!([{"name":"KARS_TASK_DEFAULT_PROVIDER","value":" "}])),
+        None
+    );
+}
+
+#[test]
 fn provider_switch_requires_a_retained_route_for_the_previous_default() {
     use super::providers::inherited_provider_registered;
     use k8s_openapi::api::core::v1::EnvVar;

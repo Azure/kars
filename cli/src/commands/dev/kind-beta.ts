@@ -73,6 +73,14 @@ function documents(file: string): ObjectMap[] {
   });
 }
 
+const coreValueLayers = (coreChart: string, core: ObjectMap): ObjectMap[] => [...["values.yaml", "values-generic.yaml", "values-kind-beta.yaml"]
+  .map(file => object(parse(readFileSync(path.join(coreChart, file), "utf8")), "Core values")), core];
+const advertisesPlatform = (manifest: unknown, architecture: string): boolean => !!manifest && typeof manifest === "object"
+  && "manifests" in manifest && Array.isArray(manifest.manifests)
+  && manifest.manifests.some(entry => entry?.platform?.os === "linux" && entry.platform.architecture === architecture
+    && entry.annotations?.["vnd.docker.reference.type"] !== "attestation-manifest"
+    && typeof entry.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(entry.digest));
+
 export async function verifyKindBetaSchemaArchitecture(architecture: unknown, coreChart: string, core: ObjectMap,
   tools: BetaTools, execute: BetaExecute): Promise<"amd64" | "arm64"> {
   if (architecture !== "amd64" && architecture !== "arm64") throw new Error("Cannot determine a supported Kind node architecture");
@@ -80,8 +88,7 @@ export async function verifyKindBetaSchemaArchitecture(architecture: unknown, co
     throw new Error(`Reviewed schemaHook.architecture does not match the ${architecture} node`);
   }
   let image: ObjectMap = {};
-  for (const values of [...["values.yaml", "values-generic.yaml", "values-kind-beta.yaml"]
-    .map(file => object(parse(readFileSync(path.join(coreChart, file), "utf8")), "Core values")), core]) {
+  for (const values of coreValueLayers(coreChart, core)) {
     if (values.schemaHook === undefined) continue;
     const settings = object(values.schemaHook, "Schema hook settings");
     if (settings.image !== undefined) image = { ...image, ...object(settings.image, "Schema helper image") };
@@ -94,13 +101,73 @@ export async function verifyKindBetaSchemaArchitecture(architecture: unknown, co
   let manifest: unknown;
   try { manifest = JSON.parse(result.stdout); }
   catch { throw new Error("Schema image platform metadata is invalid; no architecture selection was changed"); }
-  if (!manifest || typeof manifest !== "object" || !("manifests" in manifest) || !Array.isArray(manifest.manifests)
-    || !manifest.manifests.some(entry => entry?.platform?.os === "linux" && entry.platform.architecture === architecture
-      && entry.annotations?.["vnd.docker.reference.type"] !== "attestation-manifest"
-      && typeof entry.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(entry.digest))) {
+  if (!advertisesPlatform(manifest, architecture)) {
     throw new Error(`The pinned schema image does not advertise linux/${architecture}; use matching qualified images and nodes`);
   }
   return architecture;
+}
+
+const runtimeImageKeys = ["openaiAgents", "mafPython", "anthropic", "langgraph", "langgraphTs", "pydanticAi", "hermes"] as const;
+const publicRegistries = new Set(["docker.io", "registry-1.docker.io", "mcr.microsoft.com", "public.ecr.aws"]);
+function registryHost(image: string): string {
+  const [first, ...rest] = image.split("/");
+  return rest.length && (first.includes(".") || first.includes(":") || first === "localhost") ? first.toLowerCase() : "docker.io";
+}
+function inspectReference(image: string): string {
+  const [name, digest] = image.split("@");
+  if (!digest) return image;
+  const slash = name.lastIndexOf("/"), colon = name.lastIndexOf(":");
+  return `${colon > slash ? name.slice(0, colon) : name}@${digest}`;
+}
+
+/**
+ * Declares registry coverage only for runtime images the Kind node can pull without credentials.
+ * OpenClaw and Hermes are required; another runtime without the node platform is left unconfigured.
+ */
+export async function kindBetaRuntimePullCoverage(architecture: "amd64" | "arm64", coreChart: string, core: ObjectMap,
+  tools: BetaTools, execute: BetaExecute, authDirectory: string): Promise<{ overlay: ObjectMap; omitted: string[] }> {
+  let sandbox: ObjectMap = {}, extraEnv: unknown;
+  const runtimes: Record<string, unknown> = {};
+  for (const values of coreValueLayers(coreChart, core)) {
+    if (values.sandbox?.image !== undefined) sandbox = { ...sandbox, ...object(values.sandbox.image, "Sandbox image") };
+    if (values.controller?.extraEnv !== undefined) extraEnv = values.controller.extraEnv;
+    for (const key of runtimeImageKeys) if (values.runtimes?.[key]?.image !== undefined) runtimes[key] = values.runtimes[key].image;
+  }
+  // A reviewed controller environment already owns its pull declaration; Helm would replace the list.
+  if (Array.isArray(extraEnv) && extraEnv.length) return { overlay: {}, omitted: [] };
+  const images: Array<{ key: string; image: string }> = [];
+  if (typeof sandbox.repository === "string" && sandbox.repository.trim() && typeof sandbox.tag === "string" && sandbox.tag.trim()) {
+    images.push({ key: "sandbox", image: `${sandbox.repository.trim()}:${sandbox.tag.trim()}` });
+  }
+  for (const key of runtimeImageKeys) {
+    const image = runtimes[key];
+    if (typeof image === "string" && image.trim()) images.push({ key, image: image.trim() });
+  }
+  if (!images.length) return { overlay: {}, omitted: [] };
+  mkdirSync(authDirectory, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(authDirectory, "config.json"), "{\"auths\":{}}\n", { mode: 0o600 });
+  // Kind nodes pull without workstation credentials, so probe with an empty Docker/Podman auth store.
+  const env = { ...tools.env, DOCKER_CONFIG: authDirectory, REGISTRY_AUTH_FILE: path.join(authDirectory, "config.json") };
+  const registries = new Set<string>(), omitted: string[] = [], blanked: ObjectMap = {};
+  for (const { key, image } of images) {
+    let supported = false;
+    try {
+      const result = await execute(tools.runtime, ["manifest", "inspect", inspectReference(image)],
+        { env, stdio: "pipe", cancelSignal: AbortSignal.timeout(30_000) });
+      supported = advertisesPlatform(JSON.parse(result.stdout), architecture);
+    } catch { supported = false; }
+    if (supported) {
+      const registry = registryHost(image);
+      if (!publicRegistries.has(registry)) registries.add(registry);
+    } else if (key === "sandbox" || key === "hermes") {
+      throw new Error(`The ${key === "sandbox" ? "OpenClaw" : "Hermes"} image ${image} is not anonymously pullable for linux/${architecture}; use a matching reachable image before installing`);
+    } else {
+      blanked[key] = { image: "" };
+      omitted.push(key);
+    }
+  }
+  return { omitted, overlay: { ...(omitted.length ? { runtimes: blanked } : {}),
+    ...(registries.size ? { controller: { extraEnv: [{ name: "IMAGE_PULL_REGISTRIES", value: [...registries].sort().join(",") }] } } : {}) } };
 }
 
 export function loadKindBetaPlan(file: string, cluster: string, asset = requireBundledAsset, localIssuer?: { hostname: string; port: number }) {
@@ -341,6 +408,11 @@ export async function installKindBeta(plan: KindBetaPlan, tools: BetaTools, hook
   }
   hooks.progress?.("cluster", "Verifying the pinned schema image supports the actual node architecture before installing workloads.");
   const architecture = await verifyKindBetaSchemaArchitecture(node.status.nodeInfo.architecture, plan.coreChart, plan.core, tools, execute);
+  hooks.progress?.("cluster", `Checking which runtime images the ${architecture} node can pull without credentials.`);
+  const pullCoverage = await kindBetaRuntimePullCoverage(architecture, plan.coreChart, plan.core, tools, execute, path.join(directory, "anonymous-registry"));
+  if (pullCoverage.omitted.length) {
+    hooks.progress?.("cluster", `Leaving ${pullCoverage.omitted.join(", ")} unconfigured: no anonymously pullable linux/${architecture} image.`);
+  }
   hooks.progress?.("network");
   await helm(["install", "cilium", "cilium", "--repo", "https://helm.cilium.io/", "--version", plan.ciliumVersion,
     "--namespace", "kube-system", "--set", "ipam.mode=kubernetes", "--set", "operator.replicas=1", "--set", "kubeProxyReplacement=false",
@@ -365,7 +437,9 @@ export async function installKindBeta(plan: KindBetaPlan, tools: BetaTools, hook
     if (resource !== providerInput) await kube(["create", "--validate=strict", "-f", "-"], JSON.stringify(resource));
   }
   const coreOverlay = path.join(directory, "core-kind.yaml"), bridgeOverlay = path.join(directory, "bridge-kind.yaml");
-  writeFileSync(coreOverlay, stringify({ ...plan.inference, global: { installationProfile: "kind-beta" }, kindBeta: { ...plan.inference.kindBeta, cni: "cilium" }, cilium: { enabled: true },
+  writeFileSync(coreOverlay, stringify({ ...plan.inference, ...pullCoverage.overlay,
+    ...(pullCoverage.overlay.controller ? { controller: { ...plan.inference.controller, ...pullCoverage.overlay.controller } } : {}),
+    global: { installationProfile: "kind-beta" }, kindBeta: { ...plan.inference.kindBeta, cni: "cilium" }, cilium: { enabled: true },
     schemaHook: { apiDestinations, architecture }, metricsServer,
     datapathWitness: { nodes: [`${plan.cluster}-control-plane`] }, sandbox: { nodeSelector: { "kubernetes.io/hostname": `${plan.cluster}-control-plane` } },
     ...(plan.ca ? { headlamp: { oidc: { caConfigMap: "kars-kind-oidc-ca", caSourceConfigMap: "kars-kind-oidc-ca" } } } : {}) }), { mode: 0o600, flag: "wx" });

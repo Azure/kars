@@ -132,6 +132,17 @@ Do not invent a pull Secret or declare a private registry covered without its
 actual credential or node-identity configuration. Include this declaration in
 the initial Core values so the installed native runtimes appear in Bridge.
 
+The Kind beta installer (`kars dev --beta-config` and the guided local installer)
+derives this declaration before creating the CNI or Core when the merged Core
+values contain no `controller.extraEnv`. It inspects each pinned sandbox and
+runtime manifest with an empty client credential store. OpenClaw and Hermes must
+publish the node's `linux/<arch>` platform; otherwise installation stops. Other
+runtimes without an anonymously readable manifest for that platform are left
+unconfigured (`runtimes.<name>.image: ""`) so Bridge does not offer them. Only
+non-public registry hosts of covered images are declared. A reviewed
+`controller.extraEnv` is never altered or probed. With a remote container engine,
+the probe uses the client's empty credential store, not the engine host's.
+
 If a first-install SRE release has already completed its ordinary ownership
 transition, an upgrade may add one previously absent, nonempty literal
 `IMAGE_PULL_REGISTRIES` entry to `controller.extraEnv`. The original immutable
@@ -158,6 +169,8 @@ For an operator-controlled Kind beta workspace, explicitly select the existing
 route/resource evidence becoming a prerequisite for collecting that evidence.
 This applies to the configured Bridge installation, not just one run; use it only
 in the test workspace. The default remains `required`, including the Kind profile.
+The guided local installer selects `validation` in the Bridge input it generates
+for its disposable workspace; reviewed-config installs keep their own setting.
 Production onboarding can continue to use per-run qualification in required mode.
 
 ```yaml

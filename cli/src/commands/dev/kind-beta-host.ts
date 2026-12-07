@@ -54,7 +54,9 @@ export async function changeManagedHostTrust(state: KindBetaState, add: boolean,
   if (add) await hosts();
   if (platform === "darwin") {
     const keychain = path.join(homedir(), "Library/Keychains/login.keychain-db");
-    if (add) await execute("security", ["add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-s", trust.hostname, "-k", keychain, trust.certificate], { stdio: "inherit" });
+    // Chromium ignores hostname-scoped (policy string) keychain trust. The pinned CA is already limited by its critical
+    // nameConstraints to this hostname, and its private key is destroyed after issuance, so SSL-scoped trust suffices.
+    if (add) await execute("security", ["add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", keychain, trust.certificate], { stdio: "inherit" });
     else {
       // Only this newly generated certificate is removed; never reset a keychain or trust domain.
       const installed = await execute("security", ["find-certificate", "-a", "-p", keychain], { stdio: "pipe" });

@@ -3608,7 +3608,7 @@ pub async fn run(client: Client) -> Result<()> {
     let sandbox_store = controller.store();
     let witness_settings_store = controller.store();
     let witness_observer_store = controller.store();
-    controller
+    inference_watch::watch_provider_sources(controller, ctx.client.clone())
         .watches(
             Api::<ConfigMap>::namespaced(ctx.client.clone(), witness_baseline::WORKSPACE),
             crate::watch_config::bounded()

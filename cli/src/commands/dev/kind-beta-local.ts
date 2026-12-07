@@ -93,6 +93,8 @@ export async function prepareLocalBeta(directory: string, state: KindBetaState, 
       localDexNamespace, clientSecret: { name: "kars-headlamp-client", sourceName: "kars-headlamp-client", key: "client-secret" } } },
   };
   const bridge = { headlamp: { url: headlampOrigin }, auth: { principalSecretName: "kars-bridge-principal", principalSecretKey: "session-secret" },
+    // This disposable workspace has no retained route records; validation still enforces runtime, budget, approval and egress controls.
+    bff: { routeQualification: { mode: "validation" } },
     web: { oidc: { localDexNamespace }, extraEnv: [
       { name: "BRIDGE_OIDC_ISSUER", value: issuer }, { name: "BRIDGE_OIDC_CLIENT_ID", value: "kars-bridge" },
       { name: "BRIDGE_OIDC_REDIRECT_URI", value: `${webOrigin}/auth/callback` },

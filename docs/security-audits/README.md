@@ -38,6 +38,18 @@ technical gates were waived. No delegation is inferred by default.
 
 ## Source-bound beta approval exceptions
 
+For Azure/kars#653, the sole maintainer's same authorization ("I am the only
+maintainers - please feel free to sign it off" and "I am telling you I am theonly
+one so I authorise you to bypass that") covers the
+[Kind beta launch blockers](2026-12-07-kind-beta-launch-blockers.md) at source
+`44fc52a21a1cca595d19b537cbd955b6097f5379` against base
+`8ba44e3771380e6a8366bb415cf99e83c61ac5b6` (after Azure/kars#652). It covers only
+the guided installer's anonymous runtime pull coverage, its local validation-mode
+Bridge input, the local CA trust scope, the BFF default-provider fallback and the
+controller's provider Secret watch.
+Private-root upgrade guards are unchanged. The authorization waives only the
+second-human requirement, not CI or other technical gates.
+
 For Azure/kars#652, the sole maintainer's same authorization ("I am the only
 maintainers - please feel free to sign it off" and "I am telling you I am theonly
 one so I authorise you to bypass that") covers the
