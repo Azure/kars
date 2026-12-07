@@ -52,6 +52,10 @@ fi
 beta_approval_exception() {
   local audit="$1" approval_text approved_head approved_base approved_pr
   case "$audit" in
+    docs/security-audits/2026-12-07-browser-concierge-activation.md)
+      approved_head=fefd35e677c94a5999a7c5156da9c8a5bf68b1d4
+      approved_base=33de214a12b78cedd2d8dcf2ac286aaf7778565d
+      approved_pr=638 ;;
     docs/security-audits/2026-11-26-browser-concierge-qualified.md)
       approved_head=a639732d65eacefa7c639afc266fa28aa640f57a
       approved_base=754110953bf9cccbb7545a71782c38a59087ea2f
@@ -137,6 +141,14 @@ beta_approval_exception() {
 # Keep the original Headlamp-only approval path for its unchanged source as well.
 carried_beta_approval() {
   local audit="$1" successor='docs/security-audits/2026-11-12-kind-image-descriptor-identity.md'
+  local activation='docs/security-audits/2026-12-07-browser-concierge-activation.md'
+  # The activation successor carries all three immutable concierge records.
+  case "$audit" in
+    docs/security-audits/2026-11-26-browser-concierge.md|docs/security-audits/2026-11-26-browser-concierge-dependencies.md|docs/security-audits/2026-11-26-browser-concierge-qualified.md)
+      if grep -Fxq "$activation" <<< "$added_audit" && beta_approval_exception "$activation"; then
+        return 0
+      fi ;;
+  esac
   case "$audit" in
     docs/security-audits/2026-11-26-browser-concierge.md|docs/security-audits/2026-11-26-browser-concierge-dependencies.md)
       successor='docs/security-audits/2026-11-26-browser-concierge-qualified.md'

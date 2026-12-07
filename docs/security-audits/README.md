@@ -38,6 +38,18 @@ technical gates were waived. No delegation is inferred by default.
 
 ## Source-bound beta approval exceptions
 
+For Azure/kars#638's activation successor, the sole maintainer wrote "I am the
+only maintainers - please feel free to sign it off" and "I am telling you I am
+theonly one so I authorise you to bypass that". The record,
+[`2026-12-07-browser-concierge-activation.md`](2026-12-07-browser-concierge-activation.md),
+binds source `fefd35e677c94a5999a7c5156da9c8a5bf68b1d4` to base
+`33de214a12b78cedd2d8dcf2ac286aaf7778565d` (after Azure/kars#649). It covers
+the Kind provider activation, setup hang, private-scope activation and
+opt-in ARM64 controller candidate repairs. All three earlier concierge
+records remain unchanged and carried in the exact-source comparison. The
+authorization waives only the second-human requirement, not CI or other
+technical gates.
+
 For Azure/kars#638's qualified successor, the maintainer selected
 **"Authorize final source-bound sign-off for PR638"** for implementation
 `a639732d65eacefa7c639afc266fa28aa640f57a` against base

@@ -243,6 +243,7 @@ class SecurityAuditGateTests(GitFixture):
                    "docs/security-audits/2026-11-26-browser-concierge.md",
                    "docs/security-audits/2026-11-26-browser-concierge-dependencies.md",
                    "docs/security-audits/2026-11-26-browser-concierge-qualified.md",
+                   "docs/security-audits/2026-12-07-browser-concierge-activation.md",
                    "docs/security-audits/2026-12-07-ws-backport.md")
         self.approved_beta()
         for other in records:
@@ -335,7 +336,7 @@ class BrowserConciergeQualifiedAuditGateTests(SecurityAuditGateTests):
             self.write(record.audit,
                        "# Immutable prior concierge approval\n"
                        "Beta-approval-exception: Azure/kars#638; "
-                       f"source={record.source_head}; base={self.source_base}\n"
+                       f"source={record.source_head}; base={record.source_base}\n"
                        f"{self.signer}\n")
         self.approved_beta()
 
@@ -388,6 +389,28 @@ class BrowserConciergeQualifiedAuditGateTests(SecurityAuditGateTests):
         self.approved_successor_beta()
         for path in ("Cargo.lock", "deploy/helm/kars/templates/crd-karsteam.yaml",
                      "sandbox-images/headlamp/patch-backend.go"):
+            with self.subTest(path=path):
+                self.write(path, "Unapproved implementation change\n")
+                self.commit()
+                self.assertEqual(self.beta_gate().returncode, 1)
+                self.git("rm", path)
+                self.commit()
+                self.assertEqual(self.beta_gate().returncode, 0)
+
+
+class BrowserConciergeActivationAuditGateTests(BrowserConciergeQualifiedAuditGateTests):
+    audit = "docs/security-audits/2026-12-07-browser-concierge-activation.md"
+    source_head = "fefd35e677c94a5999a7c5156da9c8a5bf68b1d4"
+    source_base = "33de214a12b78cedd2d8dcf2ac286aaf7778565d"
+    prior_records = (BrowserConciergeAuditGateTests,
+                     BrowserConciergeDependenciesAuditGateTests,
+                     BrowserConciergeQualifiedAuditGateTests)
+
+    def test_activation_successor_rejects_installer_or_workflow_drift(self):
+        self.approved_successor_beta()
+        for path in ("cli/src/lib/private-activation-reconciliation.ts",
+                     "cli/src/commands/setup/server.ts",
+                     ".github/workflows/image-cache-publish.yml"):
             with self.subTest(path=path):
                 self.write(path, "Unapproved implementation change\n")
                 self.commit()
