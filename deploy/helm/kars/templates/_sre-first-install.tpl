@@ -164,7 +164,7 @@
 {{- if and (eq ($retirement.phase | default "") "pausing") (eq ($comparisonBudget.caBundle | default "") ($intent.budget.caBundle | default "")) -}}
 {{- include "kars.sre.privatePausingNoop" (dict "root" $root "controller" .controller "workspace" .workspace "receipt" $continuity) -}}
 {{- else -}}
-{{- include "kars.sre.privateContinuity" (dict "root" $root "controller" .controller "workspace" .workspace "catalog" .catalog "budgetTls" .budgetTls "privateControllers" .privateControllers "privateDefinition" .privateDefinition "privateConsumers" .privateConsumers "privateNamespaces" .privateNamespaces "receipt" $continuity) -}}
+{{- include "kars.sre.privateContinuity" (dict "root" $root "controller" .controller "workspace" .workspace "catalog" .catalog "budgetTls" .budgetTls "privateControllers" .privateControllers "privateDefinition" .privateDefinition "privateConsumers" .privateConsumers "privateNamespaces" .privateNamespaces "privateSandboxes" .privateSandboxes "receipt" $continuity) -}}
 {{- end -}}
 {{- $privateInitialAdoption = not $adoption -}}
 {{- $privatePendingPublication = and (not (empty $adoption)) (eq ($retirement.phase | default "") "retired")
