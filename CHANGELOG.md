@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] — `crd-well-oiled-machine`
 
+## [0.1.28] — 2026-12-11
+
+### Security
+
+- `/egress/fetch` validates DNS results before connecting and uses only the
+  validated addresses. Private, loopback and link-local destinations are
+  rejected, including IPv4-mapped and NAT64 IPv6 forms. Egress policy uses
+  the canonical destination host, and cloud metadata request headers are
+  no longer forwarded (#640).
+- `ws` upgraded to 8.23.0 in the mesh and OpenClaw runtime lockfiles
+  (GHSA-37g9-w4hg-h9qr); CLI `cross-spawn` upgraded to 7.1.2
+  (GHSA-ghv9-86vm-4v8m) (#641, #646).
+- Rust lockfile updates include `url` 2.5.9, `form_urlencoded` 1.2.3,
+  `curve25519-dalek` 5.1.0 and `pin-project-lite` 0.2.19. Time-limited
+  exceptions for kube-client's unused OpenSSL connector and the nightly-only
+  `curve25519-dalek` 4.1.3 AVX-512 backend remain tracked in #644 and #645,
+  expiring 2027-03-03. Dependency bans prevent introducing `openssl` or
+  `hyper-openssl` (#646).
+
+### Changed
+
+- `/egress/fetch` rejects hostnames resolving to private addresses even when
+  allowlisted, in both Learn and Strict modes; in-cluster services are not
+  reachable through this path. Invalid or non-HTTP(S) URLs return `400`.
+  When an outbound HTTP proxy is configured, the proxy resolves hostnames;
+  literal-address and local-name checks still apply. The shared router
+  client for Foundry and IMDS is unchanged (#640).
+
+### Dependency and CI maintenance
+
+- Refreshed Headlamp build dependencies, including `cross-spawn`,
+  `minimatch`, `ws`, `terser`, `pbkdf2` and `tar`, and normalized lockfile
+  download URLs to the public npm registry (#648).
+- Headlamp's npm audit gate rejects unlisted high/critical advisories,
+  expired exceptions and audit errors. Remaining `tar` 7.x advisories on
+  unused install/update paths are tracked in #647 with exact package/GHSA
+  exceptions expiring 2027-03-03; they are not represented as fixed (#648).
+
 ## [0.1.27] — 2026-11-20
 
 ### Security
