@@ -4,6 +4,7 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { loadConfig, promptAndSaveCredentials, type KarsConfig } from "../../config.js";
+import { COPILOT_API_ENDPOINT } from "../../github-copilot.js";
 
 type Values = Record<string, any>;
 export interface KindBetaProviderConnection {
@@ -17,6 +18,12 @@ interface Dependencies {
   prompt: typeof promptAndSaveCredentials;
   interactive: boolean;
   resolveAddresses?: (hostname: string) => Promise<string[]>;
+}
+export interface KindBetaCopilotDependencies {
+  interactive: boolean;
+  login: (onPrompt: (info: { userCode: string; verificationUri: string; expiresInSec: number }) => void | Promise<void>) => Promise<string>;
+  discover: (oauth: string) => Promise<Array<{ id: string }>>;
+  verify: (provider: KindBetaProviderConnection) => Promise<void>;
 }
 
 const hostedEndpoints = {
@@ -75,6 +82,9 @@ async function prepareNamedProvider(core: Values, resources: Values[], connectio
     || core.sre?.provider && core.sre.provider !== kind || core.sre?.model && core.sre.model !== model) {
     throw new Error("Selected provider/model differs from reviewed Core defaults or SRE overrides");
   }
+  if (core.kindBeta?.providerEndpoint && endpointURL(core.kindBeta.providerEndpoint) !== endpoint) {
+    throw new Error("Selected provider endpoint differs from the reviewed kindBeta.providerEndpoint");
+  }
   const azure = core.inferenceRouter?.azure?.openai;
   if (core.foundry?.endpoint || azure?.endpoint || azure?.credentials?.apiKey || azure?.credentials?.existingSecret) {
     throw new Error("Explicit named provider must not replace a reviewed Azure endpoint or credential binding");
@@ -131,6 +141,81 @@ function endpointURL(value: string): string {
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash
     || (url.port && url.port !== "443")) throw new Error("Kind beta inference requires an HTTPS endpoint on port 443 without embedded credentials");
   return url.href.replace(/\/+$/, "");
+}
+
+function bootstrapSecretValue(secret: Values, key: string): string {
+  const raw = secret.stringData?.[key], encoded = secret.data?.[key];
+  if ((raw === undefined) === (encoded === undefined) || raw !== undefined && typeof raw !== "string"
+    || encoded !== undefined && (typeof encoded !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))) {
+    throw new Error(`Bootstrap provider Secret must contain exactly one valid ${key} value`);
+  }
+  const value = raw ?? Buffer.from(encoded, "base64").toString("utf8");
+  // eslint-disable-next-line no-control-regex -- Reject control characters in credentials.
+  const hasControlCharacters = /[\x00-\x1f\x7f]/.test(value);
+  if (typeof value !== "string" || !value.trim() || value.length > (key.endsWith("_ENDPOINT") ? 2048 : 4096)
+    || hasControlCharacters) {
+    throw new Error(`Bootstrap provider Secret must contain a nonempty ${key} value`);
+  }
+  return value;
+}
+
+/** Resolve the reviewed Copilot route before creating a cluster. */
+export async function resolveKindBetaCopilot(core: Values, resources: Values[],
+  dependencies: KindBetaCopilotDependencies): Promise<KindBetaProviderConnection | undefined> {
+  if (core.controller?.inferenceDefaults?.provider !== "github-copilot") return undefined;
+  const model = core.controller.inferenceDefaults.model;
+  if (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(model)) {
+    throw new Error("Set a valid reviewed GitHub Copilot model in controller.inferenceDefaults.model");
+  }
+  const reviewedEndpoint = core.kindBeta?.providerEndpoint ?? COPILOT_API_ENDPOINT;
+  if (endpointURL(reviewedEndpoint) !== COPILOT_API_ENDPOINT) {
+    throw new Error("GitHub Copilot requires its official api.githubcopilot.com endpoint");
+  }
+  const matches = resources.filter(resource => resource.kind === "Secret" && resource.metadata?.name === "kars-inference-providers");
+  if (matches.length > 1) throw new Error("Duplicate bootstrap provider Secret");
+
+  let connection: KindBetaProviderConnection;
+  if (matches.length === 1) {
+    const secret = matches[0], metadata = secret.metadata, prefix = "KARS_PROVIDER_GITHUB_COPILOT_";
+    if (secret.apiVersion !== "v1" || secret.type !== "Opaque" || metadata.namespace !== "kars-system"
+      || metadata.uid || metadata.resourceVersion || metadata.ownerReferences || metadata.finalizers || metadata.deletionTimestamp) {
+      throw new Error("Bootstrap provider Secret must be a new Opaque kars-system source Secret");
+    }
+    connection = { kind: "github-copilot", endpoint: bootstrapSecretValue(secret, `${prefix}ENDPOINT`),
+      model, apiKey: bootstrapSecretValue(secret, `${prefix}TOKEN`) };
+    if (bootstrapSecretValue(secret, "COPILOT_GITHUB_TOKEN") !== connection.apiKey) {
+      throw new Error("Bootstrap Copilot credential aliases must match exactly");
+    }
+  } else {
+    if (!dependencies.interactive) {
+      throw new Error("GitHub Copilot setup requires an interactive device sign-in or a reviewed kars-inference-providers Secret");
+    }
+    let oauth: string;
+    try { oauth = await dependencies.login(info => {
+      console.log(`\nGitHub Copilot sign-in: open ${info.verificationUri} and enter ${info.userCode}.`);
+    }); } catch {
+      throw new Error("GitHub Copilot device sign-in failed or was cancelled; no cluster was created");
+    }
+    connection = { kind: "github-copilot", endpoint: reviewedEndpoint, model, apiKey: oauth };
+  }
+
+  if (endpointURL(connection.endpoint) !== COPILOT_API_ENDPOINT) throw new Error("GitHub Copilot requires its official api.githubcopilot.com endpoint");
+  const oauth = connection.apiKey;
+  // eslint-disable-next-line no-control-regex -- Reject control characters in credentials.
+  if (typeof oauth !== "string" || !oauth.trim() || oauth.length > 4096 || /[\x00-\x1f\x7f]/.test(oauth)) {
+    throw new Error("GitHub Copilot requires a valid device-login OAuth credential or reviewed provider Secret");
+  }
+  let models: Array<{ id: string }>;
+  try { models = await dependencies.discover(oauth); }
+  catch { throw new Error("Could not load GitHub Copilot chat models; no cluster was created"); }
+  if (!models.some(item => item.id === model)) {
+    throw new Error("The selected GitHub Copilot model is not enabled for this account; choose an available chat model");
+  }
+  try { await dependencies.verify(connection); }
+  catch {
+    throw new Error("GitHub Copilot inference check failed; no cluster was created. Check connectivity and model access; credentials and provider response bodies are not displayed.");
+  }
+  return connection;
 }
 
 /** Fill only absent Core bootstrap settings; Bridge reads these from Core live. */
