@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `curve25519-dalek` 4.1.3 AVX-512 backend remain tracked in #644 and #645,
   expiring 2027-03-03. Dependency bans prevent introducing `openssl` or
   `hyper-openssl` (#646).
+- `serde_json` upgraded to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650
+  and RUSTSEC-2026-0659 through a minimal AGT Rust maintenance pin; the
+  yanked `ecdsa` 0.17.0 is replaced by 0.17.1. No new advisory exceptions
+  are added (#655).
 
 ### Changed
 

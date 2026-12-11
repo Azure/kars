@@ -110,11 +110,12 @@ codegen-units = 1
 strip = true
 
 # ─── Temporary AGT Rust pin ───
-# This upstream revision includes Cedar 4.11.1 and expanded MCP credential
-# redaction. The TypeScript SDK remains separately pinned at the revision in
-# vendor/agt/pin.json because it carries Kars's pending Signal/PoP fixes.
-# ci/check-agt-released.sh waits for a release containing both revisions
-# before proposing removal of either pin.
+# Upstream branch kars-rust-serde-json-1.0.157 is c3f75d5 (Cedar 4.11.1
+# and expanded MCP credential redaction) plus one maintenance commit bumping
+# serde_json to 1.0.157 for RUSTSEC-2026-0649, -0650 and -0659.
+# The TypeScript SDK remains separately pinned in vendor/agt/pin.json for
+# Kars's pending Signal/PoP fixes. ci/check-agt-released.sh retains the git
+# pin until an AGT release contains this fixed Rust revision and the SDK pin.
 [patch.crates-io]
-agentmesh = { git = "https://github.com/microsoft/agent-governance-toolkit", rev = "c3f75d508348a45df9dad7a929d1e137e1df80c0", package = "agentmesh" }
-agentmesh-mcp = { git = "https://github.com/microsoft/agent-governance-toolkit", rev = "c3f75d508348a45df9dad7a929d1e137e1df80c0", package = "agentmesh-mcp" }
+agentmesh = { git = "https://github.com/microsoft/agent-governance-toolkit", rev = "3548fdcb8599df1e12d8463f2ef64a17a4eff4f0", package = "agentmesh" }
+agentmesh-mcp = { git = "https://github.com/microsoft/agent-governance-toolkit", rev = "3548fdcb8599df1e12d8463f2ef64a17a4eff4f0", package = "agentmesh-mcp" }
