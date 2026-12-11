@@ -19,7 +19,10 @@
       "GHSA-mhqm-9wj8-w7r4",
       "GHSA-jmj2-9c5q-vw73",
       "GHSA-gvrf-jx37-rjv5",
-      "GHSA-4pf9-5fpx-xmr6"
+      "GHSA-4pf9-5fpx-xmr6",
+      "GHSA-343g-5v7x-x325",
+      "GHSA-5qxq-cgm8-6j7r",
+      "GHSA-9239-v992-p74f"
     ],
     "expires": "2027-03-03",
     "tracking": "https://github.com/Azure/kars/issues/647",
