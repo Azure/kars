@@ -24,7 +24,8 @@ async function fixture(t, options = {}) {
   const calls = [];
   const { publicKey, privateKey } = await generateKeyPair("ES256");
   const jwk = { ...await exportJWK(publicKey), kid: "test-key", alg: "ES256", use: "sig" };
-  const issuer = "https://bridge.example:3080/dex";
+  const issuer = options.issuer ?? "https://bridge.example:3080/dex";
+  const publicBase = issuer.replace(/\/$/, "");
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -37,10 +38,10 @@ async function fixture(t, options = {}) {
     if (req.url === "/internal/dex/.well-known/openid-configuration") {
       res.end(JSON.stringify({
         issuer: options.discoveryIssuer ?? issuer,
-        authorization_endpoint: `${issuer}/auth`,
-        token_endpoint: options.tokenEndpoint ?? `${issuer}/token`,
-        jwks_uri: `${issuer}/keys`,
-        end_session_endpoint: `${issuer}/logout`,
+        authorization_endpoint: `${publicBase}/auth`,
+        token_endpoint: options.tokenEndpoint ?? `${publicBase}/token`,
+        jwks_uri: `${publicBase}/keys`,
+        end_session_endpoint: `${publicBase}/logout`,
       }));
     } else if (req.url === "/internal/dex/token") {
       const jwt = await new SignJWT({ nonce: options.nonce ?? "expected-nonce", groups: ["kars-operators"] })
@@ -60,7 +61,12 @@ async function fixture(t, options = {}) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const cfg = {
+  const cfg = options.issuer ? load("oidc-config", {
+    BRIDGE_OIDC_ISSUER: options.issuer, BRIDGE_OIDC_BACKCHANNEL_ISSUER: `${base}/internal/dex`,
+    BRIDGE_OIDC_CLIENT_ID: "bridge", BRIDGE_OIDC_CLIENT_SECRET: "test-only-client-secret",
+    BRIDGE_SESSION_SECRET: "test-session-secret", BRIDGE_OIDC_SCOPES: "groups",
+    BRIDGE_OIDC_ROLE_CLAIM: "groups", BRIDGE_OIDC_ROLE_MAP: '{"kars-operators":"operator"}',
+  }).oidcConfig() : {
     issuer, backchannelIssuer: `${base}/internal/dex`, clientId: "bridge",
     clientSecret: "test-only-client-secret", scopes: ["openid", "groups"],
     roleClaim: "groups", roleMap: { "kars-operators": "operator" },
@@ -94,6 +100,24 @@ test("discovery cannot substitute a different issuer", async (t) => {
   const { exchange, calls } = await fixture(t, { discoveryIssuer: "https://wrong.example/dex" });
   await assert.rejects(exchange(), /discovery issuer/);
   assert.equal(calls.length, 1);
+});
+
+test("issuers published with a trailing slash, such as Auth0, verify the exact discovered issuer", async (t) => {
+  const { oidc, cfg, exchange } = await fixture(t, { issuer: "https://bridge.example:3080/dex/" });
+  const auth = await oidc.buildAuthorizationRequest(cfg, "https://bridge.example:3080/auth/callback");
+  assert.equal(new URL(auth.url).pathname, "/dex/auth");
+  const identity = await exchange();
+  assert.equal(identity.claims.iss, "https://bridge.example:3080/dex/");
+  assert.deepEqual(Array.from(oidc.rolesFromClaims(cfg, identity.claims)), ["operator"]);
+
+  for (const options of [
+    { issuer: "https://bridge.example:3080/dex/", tokenIssuer: "https://bridge.example:3080/dex" },
+    { issuer: "https://bridge.example:3080/dex/", discoveryIssuer: "https://bridge.example:3080/dex//" },
+    { issuer: "https://bridge.example:3080/dex/", discoveryIssuer: "https://bridge.example:3080/dex/other/" },
+  ]) {
+    const attempt = await fixture(t, options);
+    await assert.rejects(attempt.exchange());
+  }
 });
 
 test("backchannel mapping rejects token endpoints outside the configured issuer", async (t) => {

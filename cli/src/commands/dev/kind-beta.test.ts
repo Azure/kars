@@ -10,8 +10,28 @@ import { rootCertificates } from "node:tls";
 import * as path from "node:path";
 import { parse } from "yaml";
 import type { execa } from "execa";
-import { assertFreshKindBetaCluster, installKindBeta, kindBetaAccess, kindBetaApiDestinations, kindBetaClusterConfig, kindBetaKubeletTrust, loadKindBetaPlan, type BetaExecute } from "./kind-beta.js";
+import { assertFreshKindBetaCluster, installKindBeta, kindBetaAccess, kindBetaApiDestinations, kindBetaClusterConfig, kindBetaKubeletTrust, loadKindBetaPlan, runKindBeta, type BetaExecute } from "./kind-beta.js";
 import { prepareKindBetaInference } from "./kind-beta-inference.js";
+const preflight = vi.hoisted(() => ({
+  execute: vi.fn<BetaExecute>(), asset: vi.fn(), issuer: vi.fn(), ports: vi.fn(),
+  login: vi.fn(), models: vi.fn(), verify: vi.fn(),
+}));
+vi.mock("execa", async importOriginal => ({ ...await importOriginal<typeof import("execa")>(), execa: preflight.execute }));
+vi.mock("node:https", async importOriginal => ({ ...await importOriginal<typeof import("node:https")>(), get: preflight.issuer }));
+vi.mock("node:net", async importOriginal => ({ ...await importOriginal<typeof import("node:net")>(), createServer: preflight.ports }));
+vi.mock("node:dns/promises", async importOriginal => ({
+  ...await importOriginal<typeof import("node:dns/promises")>(), lookup: async () => [{ address: "140.82.112.22", family: 4 }],
+}));
+vi.mock("../../lib/repo-assets.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../lib/repo-assets.js")>(), requirePackagedAsset: preflight.asset,
+}));
+vi.mock("../../github-copilot.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../github-copilot.js")>(), copilotDeviceLogin: preflight.login,
+}));
+vi.mock("../setup/providers.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../setup/providers.js")>(),
+  discoverSetupCopilotModels: preflight.models, verifySetupProvider: preflight.verify,
+}));
 import { createKindBetaInstallerWriter, withKindBetaInstallerWriter } from "./kind-beta-installer-writer.js";
 vi.mock("./kind-beta-installer-writer.js", () => ({
   createKindBetaInstallerWriter: vi.fn(async () => ({ name: "kars-provider-installer", uid: "installer-uid" })),
@@ -134,6 +154,77 @@ function installation(architecture = "amd64") {
   return { ...f, load: () => ({ ...f.load(), coreChart: plan.coreChart }), plan, node, calls, hooks, execute, apiServer, apiServerPod,
     install: () => installKindBeta(plan, tools, hooks, execute, f.directory) };
 }
+
+describe("explicit-config Copilot entry point", () => {
+  function prepared() {
+    const f = fixture(), cluster = `cp-${randomUUID()}`;
+    const attempt = path.resolve(`.kars-kind-beta-${cluster}`);
+    directories.push(attempt);
+    Reflect.deleteProperty(f.core.inferenceRouter.azure.openai.credentials, "existingSecret");
+    f.resources.splice(f.resources.findIndex(resource => resource.metadata.name === "provider"), 1);
+    Object.assign(f.core, { controller: { inferenceDefaults: { provider: "github-copilot", model: "reviewed-model" } } });
+    f.resources.push({ apiVersion: "v1", kind: "Secret", type: "Opaque",
+      metadata: { name: "kars-inference-providers", namespace: "kars-system" },
+      stringData: { KARS_PROVIDER_GITHUB_COPILOT_ENDPOINT: "https://api.githubcopilot.com",
+        KARS_PROVIDER_GITHUB_COPILOT_TOKEN: "private-copilot-fixture", COPILOT_GITHUB_TOKEN: "private-copilot-fixture" } });
+    f.save();
+    preflight.asset.mockReset().mockImplementation(value => `/bundled/${value}`);
+    preflight.login.mockReset().mockRejectedValue(new Error("Unexpected device sign-in"));
+    preflight.models.mockReset().mockResolvedValue([{ id: "reviewed-model", name: "Reviewed model" }]);
+    preflight.verify.mockReset().mockResolvedValue(undefined);
+    preflight.ports.mockReset().mockImplementation(() => {
+      const server = { once: vi.fn(), listen: (_port: number, _host: string, ready: () => void) => ready(),
+        close: (closed: () => void) => closed() };
+      return server;
+    });
+    preflight.issuer.mockReset().mockImplementation((_url, _options, receive) => {
+      const request = new PassThrough(), response = Object.assign(new PassThrough(), { statusCode: 200 });
+      receive(response);
+      queueMicrotask(() => response.end(JSON.stringify({ issuer: f.core.headlamp.oidc.issuerURL,
+        jwks_uri: `${f.core.headlamp.oidc.issuerURL}/keys` })));
+      return request;
+    });
+    preflight.execute.mockReset().mockImplementation(async (tool, args) => {
+      if (tool === tools.kind && args.join(" ") === "get clusters") return { stdout: "" };
+      if (tool === tools.helm && args.join(" ") === "version --short") return { stdout: "v4.1.3" };
+      if (tool === tools.helm && args[0] === "template") return { stdout: JSON.stringify({ kind: "Namespace", metadata: { name: "kars-system" } }) };
+      throw new Error("Unexpected tool execution");
+    });
+    const hooks = { ensureCluster: vi.fn(async () => { throw new Error("Cluster creation boundary reached"); }),
+      installLocalCoreChart: vi.fn(), openBrowser: vi.fn() };
+    return { attempt, hooks, run: () => runKindBeta(path.join(f.directory, "beta.yaml"), cluster, tools, hooks) };
+  }
+
+  it.each(["model unavailable", "inference denied"])("creates no attempt or cluster when %s", async failure => {
+    const f = prepared();
+    if (failure === "model unavailable") preflight.models.mockResolvedValue([{ id: "other-model", name: "Other model" }]);
+    else preflight.verify.mockRejectedValue(new Error("private-copilot-fixture"));
+    await expect(f.run()).rejects.toThrow(failure === "model unavailable" ? "not enabled for this account" : "inference check failed; no cluster was created");
+    expect(existsSync(f.attempt)).toBe(false);
+    expect(f.hooks.ensureCluster).not.toHaveBeenCalled();
+    expect(f.hooks.installLocalCoreChart).not.toHaveBeenCalled();
+    expect(preflight.login).not.toHaveBeenCalled();
+    expect(preflight.execute).toHaveBeenCalledExactlyOnceWith(tools.kind, ["get", "clusters"], { env: tools.env, stdio: "pipe" });
+    expect(preflight.verify).toHaveBeenCalledTimes(failure === "model unavailable" ? 0 : 1);
+  });
+
+  it("reaches installation only after verification, without managed-Dex or host-trust operations", async () => {
+    const f = prepared();
+    await expect(f.run()).rejects.toThrow("Cluster creation boundary reached");
+    expect(preflight.verify).toHaveBeenCalledExactlyOnceWith({
+      kind: "github-copilot", endpoint: "https://api.githubcopilot.com", model: "reviewed-model", apiKey: "private-copilot-fixture",
+    });
+    expect(f.hooks.ensureCluster).toHaveBeenCalledTimes(1);
+    expect(preflight.verify.mock.invocationCallOrder[0]).toBeLessThan(f.hooks.ensureCluster.mock.invocationCallOrder[0]);
+    expect(preflight.login).not.toHaveBeenCalled();
+    expect(preflight.execute.mock.calls.map(([tool, args]) => [tool, args[0]])).toEqual([
+      [tools.kind, "get"], [tools.helm, "version"], [tools.helm, "template"],
+    ]);
+    expect(readFileSync(path.join(f.attempt, "kind.yaml"), "utf8")).not.toContain("private-copilot-fixture");
+    expect(f.hooks.installLocalCoreChart).not.toHaveBeenCalled();
+    expect(f.hooks.openBrowser).not.toHaveBeenCalled();
+  });
+});
 
 describe("reviewed Kind beta input", () => {
   it("loads Core-only without Bridge values or a generated Bridge principal", () => {

@@ -246,7 +246,8 @@ class SecurityAuditGateTests(GitFixture):
                    "docs/security-audits/2026-12-07-browser-concierge-activation.md",
                    "docs/security-audits/2026-12-07-ws-backport.md",
                    "docs/security-audits/2026-12-07-core-ca-publication-receipt-wait.md",
-                   "docs/security-audits/2026-12-07-kind-beta-launch-blockers.md")
+                   "docs/security-audits/2026-12-07-kind-beta-launch-blockers.md",
+                   "docs/security-audits/2026-12-11-external-oidc-copilot-bootstrap.md")
         self.approved_beta()
         for other in records:
             if other != self.audit:
@@ -261,7 +262,7 @@ class SecurityAuditGateTests(GitFixture):
 
     def test_other_beta_pr_cannot_use_this_approval(self):
         self.approved_beta()
-        for other in ("593", "606", "607", "608", "617", "621", "622", "623", "638", "649", "652", "653"):
+        for other in ("593", "606", "607", "608", "617", "621", "622", "623", "638", "649", "652", "653", "656"):
             if other != self.pr_number:
                 with self.subTest(pr=other):
                     result = self.beta_gate(GITHUB_ACTIONS="true", GITHUB_REPOSITORY="Azure/kars",
@@ -434,6 +435,13 @@ class KindBetaLaunchBlockersAuditGateTests(SecurityAuditGateTests):
     pr_number = "653"
     source_head = "44fc52a21a1cca595d19b537cbd955b6097f5379"
     source_base = "8ba44e3771380e6a8366bb415cf99e83c61ac5b6"
+
+
+class ExternalOidcCopilotBootstrapAuditGateTests(SecurityAuditGateTests):
+    audit = "docs/security-audits/2026-12-11-external-oidc-copilot-bootstrap.md"
+    pr_number = "656"
+    source_head = "848e51b0710489d6fdc05082f57f3a5d58869458"
+    source_base = "f78e238fb3bec173ae5a9ec9e1ac72ce9e58c5e4"
 
 
 class ReleaseRepairAuditGateTests(SecurityAuditGateTests):

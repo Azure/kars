@@ -11,11 +11,13 @@ import { execa } from "execa";
 import { parse, parseAllDocuments, stringify } from "yaml";
 import { requireBundledAsset, requirePackagedAsset } from "../../lib/repo-assets.js";
 import { readBoundedFileSync } from "../../lib/bounded-file.js";
+import { copilotDeviceLogin } from "../../github-copilot.js";
+import { discoverSetupCopilotModels, verifySetupProvider } from "../setup/providers.js";
 import { beginBetaState, betaDirectory, captureBetaNode, pinnedBetaTools, writeBetaState } from "./kind-beta-state.js";
 import { kindBetaKubeletTrust } from "../../lib/kind-kubelet-trust.js";
 export { kindBetaKubeletTrust } from "../../lib/kind-kubelet-trust.js";
 import type { ensureCluster, installLocalCoreChart } from "./local-k8s.js";
-import { prepareKindBetaInference, type KindBetaProviderConnection } from "./kind-beta-inference.js";
+import { prepareKindBetaInference, resolveKindBetaCopilot, type KindBetaProviderConnection } from "./kind-beta-inference.js";
 
 type ObjectMap = Record<string, any>;
 export type BetaExecute = (file: string, args: string[], options?: { input?: string; stdio?: "pipe" | "inherit"; env?: NodeJS.ProcessEnv; cancelSignal?: AbortSignal }) => Promise<{ stdout: string }>;
@@ -633,7 +635,13 @@ export async function runKindBeta(file: string | boolean, cluster: string, tools
     const result = await execa(tool, args, options); return { stdout: result.stdout ?? "" };
   });
   await Promise.all([...new Set([Number(plan.web.port), Number(plan.headlamp.port)])].map(assertPortAvailable).concat(verifyKindBetaIssuer(plan)));
-  plan.inference = await prepareKindBetaInference(plan.core, plan.resources);
+  const copilotConnection = await resolveKindBetaCopilot(plan.core, plan.resources, {
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    login: onPrompt => copilotDeviceLogin(onPrompt),
+    discover: oauth => discoverSetupCopilotModels(oauth, new AbortController().signal),
+    verify: provider => verifySetupProvider(provider),
+  });
+  plan.inference = await prepareKindBetaInference(plan.core, plan.resources, undefined, false, copilotConnection);
   mkdirSync(directory, { mode: 0o700 });
   const installed = await installKindBeta(plan, tools, hooks, async (tool, args, options) => {
     try { const result = await execa(tool, args, options); return { stdout: result.stdout ?? "" }; }

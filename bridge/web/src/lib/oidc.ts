@@ -60,7 +60,10 @@ async function discover(cfg: OidcConfig): Promise<DiscoveryDoc> {
   if (!doc.authorization_endpoint || !doc.token_endpoint || !doc.jwks_uri) {
     throw new Error(`OIDC discovery document from ${issuer} is missing required fields`);
   }
-  if (doc.issuer !== issuer) {
+  // Configuration drops one trailing slash, while some IdPs (for example Auth0)
+  // publish their issuer with it. Accept only that exact form, then verify
+  // tokens against the issuer the IdP actually advertised.
+  if (doc.issuer !== issuer && doc.issuer !== `${issuer}/`) {
     throw new Error("OIDC discovery issuer does not match the configured issuer");
   }
   discoveryCache.set(cacheKey, doc);
@@ -167,7 +170,7 @@ export async function exchangeCodeForIdentity(
   }
 
   const { payload } = await jwtVerify(tokens.id_token, jwks(backchannelUrl(cfg, doc.jwks_uri)), {
-    issuer: cfg.issuer,
+    issuer: doc.issuer,
     audience: cfg.clientId,
   });
 

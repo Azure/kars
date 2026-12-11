@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { KarsConfig } from "../../config.js";
-import { prepareKindBetaInference, type KindBetaProviderConnection } from "./kind-beta-inference.js";
+import { prepareKindBetaInference, resolveKindBetaCopilot, type KindBetaProviderConnection } from "./kind-beta-inference.js";
 
 const selected: KarsConfig = { provider: "foundry", endpoint: "https://models.example.test", model: "chosen-model", apiKey: "private-test-key" };
 function dependencies(saved: KarsConfig | null = null, interactive = true) {
@@ -173,5 +173,136 @@ describe("explicit Kind provider connections", () => {
   it("requires a credential and fixed endpoint for hosted connections", async () => {
     await expect(prepareKindBetaInference({}, [], namedDeps(), false, { ...connections[0], apiKey: undefined })).rejects.toThrow("credential");
     await expect(prepareKindBetaInference({}, [], namedDeps(), false, { ...connections[0], endpoint: "https://other.example.com/v1" })).rejects.toThrow("official");
+  });
+});
+
+describe("external-OIDC Copilot bootstrap", () => {
+  const core = (): Record<string, any> => ({ controller: { inferenceDefaults: { provider: "github-copilot", model: "claude-sonnet-5.5" } },
+    kindBeta: { cni: "cilium" } });
+
+  it("leaves non-Copilot provider configuration untouched", async () => {
+    const config = { controller: { inferenceDefaults: { provider: "foundry", model: "deployment" } } };
+    const login = vi.fn(), discover = vi.fn(), verify = vi.fn();
+    await expect(resolveKindBetaCopilot(config, [], { interactive: false, login, discover, verify })).resolves.toBeUndefined();
+    expect(login).not.toHaveBeenCalled();
+    expect(discover).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("uses device sign-in, checks the reviewed model with a real response, then creates the enrolled provider input", async () => {
+    const config = core(), resources: any[] = [];
+    const login = vi.fn(async (prompt: (info: { userCode: string; verificationUri: string; expiresInSec: number }) => void | Promise<void>) => {
+      await prompt({ userCode: "ABCD-EFGH", verificationUri: "https://github.com/login/device", expiresInSec: 600 });
+      return "copilot-oauth-fixture";
+    });
+    const discover = vi.fn(async () => [{ id: "claude-sonnet-5.5" }]);
+    const verify = vi.fn(async () => {});
+    const connection = await resolveKindBetaCopilot(config, resources, { interactive: true, login, discover, verify });
+    expect(connection).toEqual({ kind: "github-copilot", endpoint: "https://api.githubcopilot.com", model: "claude-sonnet-5.5", apiKey: "copilot-oauth-fixture" });
+    expect(login).toHaveBeenCalledTimes(1);
+    expect(discover).toHaveBeenCalledExactlyOnceWith("copilot-oauth-fixture");
+    expect(verify).toHaveBeenCalledExactlyOnceWith(connection);
+
+    const inference = await prepareKindBetaInference(config, resources, namedDeps(), false, connection);
+    expect(inference).toEqual({
+      controller: { inferenceDefaults: { provider: "github-copilot", model: "claude-sonnet-5.5" } },
+      kindBeta: { providerEndpoint: "https://api.githubcopilot.com" },
+    });
+    expect(resources[0].stringData).toEqual({
+      KARS_PROVIDER_GITHUB_COPILOT_ENDPOINT: "https://api.githubcopilot.com",
+      KARS_PROVIDER_GITHUB_COPILOT_TOKEN: "copilot-oauth-fixture",
+      COPILOT_GITHUB_TOKEN: "copilot-oauth-fixture",
+    });
+    expect(JSON.stringify(inference)).not.toContain("copilot-oauth-fixture");
+  });
+
+  it("reuses and verifies an explicitly reviewed Copilot secret without prompting for another login", async () => {
+    const resource = { apiVersion: "v1", kind: "Secret", type: "Opaque",
+      metadata: { name: "kars-inference-providers", namespace: "kars-system" },
+      data: {
+        KARS_PROVIDER_GITHUB_COPILOT_ENDPOINT: Buffer.from("https://api.githubcopilot.com").toString("base64"),
+        KARS_PROVIDER_GITHUB_COPILOT_TOKEN: Buffer.from("reviewed-copilot-token").toString("base64"),
+        COPILOT_GITHUB_TOKEN: Buffer.from("reviewed-copilot-token").toString("base64"),
+      } };
+    const resources = [resource], login = vi.fn(), verify = vi.fn(async () => {});
+    const connection = await resolveKindBetaCopilot(core(), resources, {
+      interactive: false, login, discover: async () => [{ id: "claude-sonnet-5.5" }], verify,
+    });
+    expect(connection?.apiKey).toBe("reviewed-copilot-token");
+    expect(login).not.toHaveBeenCalled();
+    expect(verify).toHaveBeenCalledExactlyOnceWith(connection);
+    await prepareKindBetaInference(core(), resources, namedDeps(), false, connection);
+    expect(resources).toEqual([resource]);
+  });
+
+  it("stops before inference or cluster creation when interactive sign-in is unavailable", async () => {
+    const login = vi.fn(), verify = vi.fn();
+    await expect(resolveKindBetaCopilot(core(), [], {
+      interactive: false, login, discover: async () => [], verify: async () => verify(),
+    })).rejects.toThrow("requires an interactive device sign-in");
+    expect(login).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("does not test inference or create a credential when the reviewed model is unavailable", async () => {
+    const resources: any[] = [], verify = vi.fn();
+    await expect(resolveKindBetaCopilot(core(), resources, {
+      interactive: true, login: async () => "copilot-oauth-fixture",
+      discover: async () => [{ id: "different-enabled-model" }], verify: async () => verify(),
+    })).rejects.toThrow("not enabled for this account");
+    expect(verify).not.toHaveBeenCalled();
+    expect(resources).toEqual([]);
+  });
+
+  it("rejects a non-official endpoint before device login or sending credentials", async () => {
+    const config = core(), login = vi.fn(), discover = vi.fn(), verify = vi.fn();
+    config.kindBeta.providerEndpoint = "https://copilot.example.test";
+    await expect(resolveKindBetaCopilot(config, [], {
+      interactive: true, login, discover, verify,
+    })).rejects.toThrow("official api.githubcopilot.com endpoint");
+    expect(login).not.toHaveBeenCalled();
+    expect(discover).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed or duplicate provider Secrets before contacting Copilot", async () => {
+    const malformed = {
+      apiVersion: "v1", kind: "Secret", type: "Opaque",
+      metadata: { name: "kars-inference-providers", namespace: "kars-system" },
+      data: {
+        KARS_PROVIDER_GITHUB_COPILOT_ENDPOINT: Buffer.from("https://api.githubcopilot.com").toString("base64"),
+        KARS_PROVIDER_GITHUB_COPILOT_TOKEN: "not-base64!",
+      },
+    };
+    const discover = vi.fn(), verify = vi.fn();
+    const dependencies = { interactive: false, login: vi.fn(), discover, verify };
+    await expect(resolveKindBetaCopilot(core(), [malformed], dependencies)).rejects.toThrow("exactly one valid");
+    await expect(resolveKindBetaCopilot(core(), [malformed, malformed], dependencies)).rejects.toThrow("Duplicate bootstrap provider Secret");
+    expect(discover).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
+
+    const mismatchedEndpoint = { ...malformed, data: {
+      KARS_PROVIDER_GITHUB_COPILOT_ENDPOINT: Buffer.from("https://copilot.example.test").toString("base64"),
+      KARS_PROVIDER_GITHUB_COPILOT_TOKEN: Buffer.from("reviewed-copilot-token").toString("base64"),
+      COPILOT_GITHUB_TOKEN: Buffer.from("reviewed-copilot-token").toString("base64"),
+    } };
+    await expect(resolveKindBetaCopilot(core(), [mismatchedEndpoint], dependencies)).rejects.toThrow("official api.githubcopilot.com endpoint");
+    expect(discover).not.toHaveBeenCalled();
+
+    const aliasMismatch = { ...malformed, data: {
+      KARS_PROVIDER_GITHUB_COPILOT_ENDPOINT: Buffer.from("https://api.githubcopilot.com").toString("base64"),
+      KARS_PROVIDER_GITHUB_COPILOT_TOKEN: Buffer.from("reviewed-copilot-token").toString("base64"),
+      COPILOT_GITHUB_TOKEN: Buffer.from("different-copilot-token").toString("base64"),
+    } };
+    await expect(resolveKindBetaCopilot(core(), [aliasMismatch], dependencies)).rejects.toThrow("credential aliases must match");
+    expect(discover).not.toHaveBeenCalled();
+  });
+
+  it("does not expose OAuth material when the provider check fails", async () => {
+    await expect(resolveKindBetaCopilot(core(), [], {
+      interactive: true, login: async () => "private-oauth-fixture",
+      discover: async () => [{ id: "claude-sonnet-5.5" }],
+      verify: async () => { throw new Error("private-oauth-fixture"); },
+    })).rejects.toThrow("GitHub Copilot inference check failed; no cluster was created");
   });
 });
