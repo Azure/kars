@@ -52,6 +52,10 @@ fi
 beta_approval_exception() {
   local audit="$1" approval_text approved_head approved_base approved_pr
   case "$audit" in
+    docs/security-audits/2026-12-11-external-oidc-copilot-bootstrap.md)
+      approved_head=848e51b0710489d6fdc05082f57f3a5d58869458
+      approved_base=f78e238fb3bec173ae5a9ec9e1ac72ce9e58c5e4
+      approved_pr=656 ;;
     docs/security-audits/2026-12-07-kind-beta-launch-blockers.md)
       approved_head=44fc52a21a1cca595d19b537cbd955b6097f5379
       approved_base=8ba44e3771380e6a8366bb415cf99e83c61ac5b6

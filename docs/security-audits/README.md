@@ -38,6 +38,17 @@ technical gates were waived. No delegation is inferred by default.
 
 ## Source-bound beta approval exceptions
 
+For Azure/kars#656, the sole maintainer's same authorization ("I am the only
+maintainers - please feel free to sign it off" and "I am telling you I am theonly
+one so I authorise you to bypass that") covers the
+[external OIDC Copilot bootstrap](2026-12-11-external-oidc-copilot-bootstrap.md) at
+source `848e51b0710489d6fdc05082f57f3a5d58869458` against base
+`f78e238fb3bec173ae5a9ec9e1ac72ce9e58c5e4` (after Azure/kars#653). It covers only
+the explicit-file installer's Copilot preflight and provider Secret validation, and
+Bridge's acceptance of an issuer published with one trailing slash. The guided
+local-Dex route is unchanged. The authorization waives only the second-human
+requirement, not CI or other technical gates.
+
 For Azure/kars#653, the sole maintainer's same authorization ("I am the only
 maintainers - please feel free to sign it off" and "I am telling you I am theonly
 one so I authorise you to bypass that") covers the
