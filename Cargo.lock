@@ -81,7 +81,7 @@ dependencies = [
 [[package]]
 name = "agentmesh"
 version = "4.1.0"
-source = "git+https://github.com/microsoft/agent-governance-toolkit?rev=c3f75d508348a45df9dad7a929d1e137e1df80c0#c3f75d508348a45df9dad7a929d1e137e1df80c0"
+source = "git+https://github.com/microsoft/agent-governance-toolkit?rev=3548fdcb8599df1e12d8463f2ef64a17a4eff4f0#3548fdcb8599df1e12d8463f2ef64a17a4eff4f0"
 dependencies = [
  "aes-gcm 0.10.3",
  "agentmesh-mcp",
@@ -102,7 +102,7 @@ dependencies = [
 [[package]]
 name = "agentmesh-mcp"
 version = "4.1.0"
-source = "git+https://github.com/microsoft/agent-governance-toolkit?rev=c3f75d508348a45df9dad7a929d1e137e1df80c0#c3f75d508348a45df9dad7a929d1e137e1df80c0"
+source = "git+https://github.com/microsoft/agent-governance-toolkit?rev=3548fdcb8599df1e12d8463f2ef64a17a4eff4f0#3548fdcb8599df1e12d8463f2ef64a17a4eff4f0"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
@@ -4879,10 +4879,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.150"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
  "indexmap 2.14.0",
  "itoa",
  "memchr",
